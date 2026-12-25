@@ -65,7 +65,7 @@ details ul,details ol{margin:8px 0;padding-left:22px}
 <body>
 <main>
 <header>
-  <div><h1>振動2点同時計測</h1><div class="sub">WTVB02-485 ×2（USB-RS485変換器で接続）</div></div>
+  <div><h1>振動2点同時計測</h1><div class="sub">WTVB02-485 ×2（USB-RS485変換器で接続）　<span id="ver"></span></div></div>
   <div class="row"><button id="demo">デモで試す</button><button id="swap">センサー1⇄2 入れ替え</button></div>
 </header>
 
@@ -83,11 +83,13 @@ details ul,details ol{margin:8px 0;padding-left:22px}
     <button id="rec" class="primary" disabled>記録開始</button>
     <span id="clock" class="num" aria-live="off">0.0 秒</span>
   </div>
+  <label class="f" style="margin-top:10px">メモ（音源，音量，取り付け方，向きなど．測定条件CSVに入ります）<input id="memo" style="width:100%"></label>
   <div class="row" style="margin-top:12px">
     <button id="csvRaw" disabled>生データCSV（センサーごと）</button>
     <button id="csvSync" disabled>時刻をそろえたCSV（2台を横並び）</button>
     <button id="csvSpec" disabled>周波数特性CSV</button>
-    <span class="sub" id="recinfo">記録を止めると，生データCSVが自動で保存されます．</span>
+    <button id="csvCond" disabled>測定条件CSV</button>
+    <span class="sub" id="recinfo">記録を止めると，生データCSVと測定条件CSVが自動で保存されます．</span>
   </div>
 </section>
 
@@ -140,7 +142,7 @@ details ul,details ol{margin:8px 0;padding-left:22px}
     <li>「センサー1を接続」を押し，COMポートを選びます．通信速度とアドレスは自動で探します．</li>
     <li>センサー2も同じように接続します．1つの変換器に2台つないだ場合は，1回の接続で2台とも見つかります（事前に片方のアドレスを変えておく必要があります）．</li>
     <li>片方を指で軽く叩き，どちらの波形が揺れるか確かめます．逆なら「入れ替え」を押します．</li>
-    <li>「記録開始」を押します．止めるとCSVが保存されます．</li>
+    <li>「記録開始」を押します．止めると，生データと測定条件のCSVが保存されます．</li>
   </ol>
   <ul>
     <li>2台は別々に読み取るため，読み取り時刻に数ミリ秒のずれがあります．大きさ・周波数・比の比較用で，位相や伝わる時間の測定には使えません．</li>
@@ -154,6 +156,7 @@ details ul,details ol{margin:8px 0;padding-left:22px}
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
+const VER="v1.1（2026-12-25）";$("ver").textContent=VER;
 const G=9.80665, BAUDS={4800:1,9600:2,19200:3,38400:4,57600:5,115200:6,230400:7};
 const SCAN_BAUD=[9600,115200,230400,57600,38400,19200,4800], SCAN_ADDR=[0x50,0x51,0x52,0x53];
 const hex=a=>"0x"+a.toString(16).toUpperCase().padStart(2,"0");
@@ -218,10 +221,10 @@ function refresh(){[0,1].forEach(i=>{const s=slots[i],e=$("st"+i),on=!!s.bus&&!s
   $("cn"+i).disabled=busy||recording||on||(!("serial"in navigator));$("dc"+i).disabled=busy||recording||!s.bus});
   const any=slots.some(s=>s.bus&&!s.lost);
   $("rec").disabled=!recording&&(!any||busy);$("rec").textContent=recording?"記録停止":"記録開始";$("rec").className=recording?"rec":"primary";
-  for(const id of["mode","rate","dur","title","nm0","nm1"])$(id).disabled=recording;
+  for(const id of["mode","rate","dur","title","memo","nm0","nm1"])$(id).disabled=recording;
   $("swap").disabled=$("demo").disabled=recording||busy;$("cfgRead").disabled=$("cfgWrite").disabled=recording||busy||!any;
   $("demo").textContent=demo?"デモを終了":"デモで試す";$("demobanner").hidden=!demo;
-  const has=!!lastRec&&!recording;if(!has)view="live";$("vsel").value=view;$("vsel").options[1].disabled=!has;$("csvRaw").disabled=$("csvSync").disabled=$("csvSpec").disabled=!has}
+  const has=!!lastRec&&!recording;if(!has)view="live";$("vsel").value=view;$("vsel").options[1].disabled=!has;$("csvRaw").disabled=$("csvSync").disabled=$("csvSpec").disabled=$("csvCond").disabled=!has}
 
 /* ---------- 接続 ---------- */
 async function detect(bus){for(const b of SCAN_BAUD){if(bus.baud)await bus.reopen(b);else await bus.open(b);const hit=[];
@@ -263,13 +266,18 @@ function startRec(){for(const s of slots){s.rec=s.bus&&!s.lost?new Store():null;
   recDur=Math.max(0,+$("dur").value||0);recT0=performance.now();recording=true;
   const n=slots.filter(s=>s.rec).length;log(`記録開始（${n}台）`+(n<2?"：1台だけです！":""));refresh()}
 function stopRec(){if(!recording)return;recording=false;recEnd=performance.now();const d=new Date(performance.timeOrigin+recT0);
-  lastRec={t0:recT0,demo,title:$("title").value.trim()||"測定",
+  lastRec={t0:recT0,t1:recEnd,demo,limit:recDur,mode:$("mode").selectedOptions[0].text,cap:$("rate").selectedOptions[0].text,memo:$("memo").value.trim(),title:$("title").value.trim()||"測定",
     stamp:`${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`,
-    s:slots.map((s,i)=>s.rec&&s.rec.t.length>1?{i,name:names[i],addr:s.addr,d:s.rec,err:s.recErr}:null)};
+    s:slots.map((s,i)=>s.rec&&s.rec.t.length>1?{i,name:names[i],addr:s.addr,baud:s.recBaud,shared:s.recShared,cfg:s.recCfg,lost:s.lost,d:s.rec,err:s.recErr}:null)};
   const info=lastRec.s.map((s,i)=>s?`${s.name} ${s.d.t.length}行（${pollRate(s.d).toFixed(0)}回/秒，通信エラー${s.err}回）`:`センサー${i+1} データなし`).join(" ／ ");
   log("記録終了: "+info);$("recinfo").textContent="直前の記録: "+info;refresh();
-  if(lastRec.s.some(Boolean))saveRaw();else{lastRec=null;refresh()}analyse(true)}
-$("rec").onclick=()=>recording?stopRec():startRec();
+  if(lastRec.s.some(Boolean))saveRaw().then(saveCond);else{lastRec=null;refresh()}analyse(true)}
+/* 記録の直前にセンサー本体の設定を読み，測定条件として残す */
+$("rec").onclick=async()=>{if(recording)return stopRec();if(busy)return;busy=true;refresh();
+  await Promise.all(slots.map(async s=>{s.recCfg=null;if(!s.bus||s.lost)return;s.recBaud=s.bus.baud;s.recShared=s.bus.sensors.length>1;
+    for(let k=0;k<2;k++)try{const c=await readCfg(s);s.recCfg=s.recCfg||{};if(c.rate!=null)s.recCfg.rate=c.rate;if(c.cut!=null)s.recCfg.cut=c.cut;if(c.rate!=null)break}catch(e){break}
+    if(!s.recCfg||s.recCfg.rate==null)log(`センサー${s.i+1}: 本体の設定を読めませんでした．測定条件CSVには「読めず」と記録します．`)}));
+  busy=false;startRec()};
 addEventListener("beforeunload",e=>{if(recording){e.preventDefault();e.returnValue=""}});
 
 /* ---------- CSV ---------- */
@@ -285,6 +293,23 @@ function rawLines(s){const L=[HEAD.join(",")],d=s.d;for(let k=0;k<d.t.length;k++
   L.push([iso(d.wall[k]),((d.t[k]-lastRec.t0)/1000).toFixed(4),q(s.name),hex(s.addr),...a,...rest,d.ms[k].toFixed(2)].join(","))}return L}
 async function saveRaw(){for(const s of lastRec.s)if(s){save(`${base()}_VIB${s.i+1}_${safe(s.name)}_${lastRec.stamp}.csv`,rawLines(s));await sleep(300)}}
 $("csvRaw").onclick=saveRaw;
+function condLines(){const R=lastRec,L=[["項目","センサー1","センサー2"]],all=(k,v)=>L.push([k,v,""]),each=(k,f)=>L.push([k,...R.s.map(s=>s?f(s):"記録なし")]);
+  all("測定名",R.title);all("メモ",R.memo);all("データの種類",R.demo?"デモ（模擬データ）":"実測");
+  all("開始日時",iso(performance.timeOrigin+R.t0));all("終了日時",iso(performance.timeOrigin+R.t1));all("記録時間（秒）",((R.t1-R.t0)/1000).toFixed(3));
+  all("測定時間の設定（秒）",R.limit>0?R.limit:"手動停止");all("読み取る項目",R.mode);all("読み取り回数の上限",R.cap);
+  each("取り付け場所",s=>s.name);each("アドレス",s=>hex(s.addr));each("通信速度（bps）",s=>s.baud);each("変換器の使い方",s=>s.shared?"1つに2台":"1台に1つ");
+  each("本体設定：検出周期（Hz）",s=>s.cfg?.rate??"読めず");each("本体設定：カットオフ（Hz）",s=>s.cfg?.cut??"読めず");
+  each("記録行数",s=>s.d.t.length);each("読み取り回数（回/秒）",s=>pollRate(s.d).toFixed(1));each("値の更新（約 回/秒）",s=>updRate(s.d).toFixed(1));
+  each("読み取り間隔の最大（ms）",s=>{let m=0;for(let k=1;k<s.d.t.length;k++)m=Math.max(m,s.d.t[k]-s.d.t[k-1]);return m.toFixed(1)});
+  each("通信エラー（回）",s=>s.err);each("途中で切断",s=>s.lost?"あり":"なし");
+  for(const[a,n]of["X","Y","Z"].entries()){each(`${n}軸の平均（g）`,s=>{let m=0;for(const v of s.d.v)m+=v[a];return(m/s.d.v.length*16/32768).toFixed(5)});each(`${n}軸の揺れ RMS（m/s²）`,s=>rms(s.d)[a].toFixed(5))}
+  const f=spectra(R.s.map(s=>s&&s.d),0);all("周波数解析：細かさの設定",$("seg").selectedOptions[0].text);
+  all("周波数解析：窓",f?"ハン窓，50%重ね":"記録が短く計算できず");
+  if(f){all("周波数解析：刻み（Hz）",(f.fs/f.N).toFixed(4));all("周波数解析：1区間の点数",f.N);all("周波数解析：平均回数",f.M);all("周波数解析：上限の目安（Hz）",f.lim.toFixed(1));all("比とコヒーレンス",f.ratio?"計算あり":f.amp[0]&&f.amp[1]?"なし（記録が短い）":"なし（1台のみ）")}
+  all("アプリの版",VER);all("ブラウザ",navigator.userAgent);
+  return L.map(r=>r.map(v=>q(String(v))).join(","))}
+function saveCond(){save(`${base()}_条件_${lastRec.stamp}.csv`,condLines())}
+$("csvCond").onclick=saveCond;
 $("csvSync").onclick=()=>{const r=resample(lastRec.s.map(s=>s&&s.d));if(!r)return alert("データが短すぎます．");
   const L=[["elapsed_s",...lastRec.s.flatMap((s,i)=>s?["ax","ay","az"].map(a=>`s${i+1}_${a}_g`):[])].join(",")];
   for(let k=0;k<r.n;k++)L.push([((r.t0-lastRec.t0)/1000+k/r.fs).toFixed(5),...r.x.flatMap(x=>x?x.map(c=>(c[k]/G).toFixed(5)):[])].join(","));
