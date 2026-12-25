@@ -72,6 +72,7 @@ details ul,details ol{margin:8px 0;padding-left:22px}
 <div class="banner" id="nosupport" hidden>このブラウザは USB シリアル通信に対応していません．<b>パソコンの Chrome または Edge</b> で開いてください．「デモで試す」は使えます．</div>
 <div class="banner" id="demobanner" hidden><b>デモ表示中：</b>計算で作った模擬データです．実際の測定値ではありません．CSV の名前には DEMO が付きます．</div>
 
+<div class="banner" id="setwarn" hidden></div>
 <div class="two" id="cards"></div>
 
 <section class="panel">
@@ -170,7 +171,7 @@ details ul,details ol{margin:8px 0;padding-left:22px}
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
-const VER="v1.6（2026-12-25）";$("ver").textContent=VER;
+const VER="v1.7（2026-12-25）";$("ver").textContent=VER;
 const G=9.80665, BAUDS={4800:1,9600:2,19200:3,38400:4,57600:5,115200:6,230400:7};
 const SCAN_BAUD=[9600,115200,230400,57600,38400,19200,4800], SCAN_ADDR=[0x50,0x51,0x52,0x53];
 const hex=a=>"0x"+a.toString(16).toUpperCase().padStart(2,"0");
@@ -440,11 +441,22 @@ function fft(re,im){const n=re.length;for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j
 function spectrum(caps,a,fs){const n=1024,w=Float64Array.from({length:n},(_,k)=>.5-.5*Math.cos(2*Math.PI*k/n)),S1=n/2,S2=n*.375,P=new Float64Array(n/2+1);
   for(const c of caps){const x=c.d[a];let m=0;for(const v of x)m+=v/n;const re=x.map((v,k)=>(v-m)*w[k]),im=new Float64Array(n);fft(re,im);for(let k=0;k<=n/2;k++)P[k]+=(re[k]*re[k]+im[k]*im[k])/caps.length}
   const e=k=>k===0||k===n/2?1:2;return{f:Array.from(P,(_,k)=>k*fs/n),amp:Array.from(P,(p,k)=>e(k)*Math.sqrt(p)/S1),psd:Array.from(P,(p,k)=>e(k)*p/(fs*S2))}}
-function waveInfo(){const S=slots.filter(s=>s.bus&&!s.lost);if(!S.length){$("wInfo").textContent="";return}
+/* 計算方法が「周波数領域」でない，または2台の設定が違うときに知らせる */
+function setWarn(){const S=slots.filter(s=>s.bus&&!s.lost&&s.set.fs!=null),e=$("setwarn");e.replaceChildren();const add=(t,b,f)=>{const d=document.createElement("div");d.append(t);if(b){const x=document.createElement("button");x.textContent=b;x.style.marginLeft="10px";x.disabled=busy||recording;x.onclick=f;d.append(x)}e.append(d)};
+  for(const s of S)if(s.set.alg!=null&&s.set.alg!==2)add(`${names[s.i]}：センサーの計算方法が「${ALG[s.set.alg]??s.set.alg}」です．このままでは「振動の強さ（g）」が 0 のままになります．`,"「周波数領域」に戻す",()=>fixAlg(s));
+  if(S.length===2&&S[0].set.fs!==S[1].set.fs)add(`2台のサンプリングが違います（${S.map(s=>names[s.i]+" "+fsText(s.set.fs)).join("，")}）．比べるときは同じ設定にしてください．`);
+  e.hidden=!e.childElementCount}
+async function fixAlg(s){if(busy||recording)return;if(!confirm(`${names[s.i]} の計算方法を「周波数領域」に変えて，本体に保存します．`))return;busy=true;refresh();const b=s.bus;
+  try{const a=await b.read(s.addr,7,1),v=await b.read(s.addr,0x2E,2);if(!a||a[0]<0||a[0]>2||!v||!v[0])throw new Error("本体の値が想定と違うため，書き込みを中止しました");
+    await b.exclusive(async()=>{await b._write(s.addr,0x69,0xB588);await sleep(50);await b._write(s.addr,7,2);await sleep(100);await b._write(s.addr,0,0);await sleep(250)});await loadSet(s);
+    if(s.set.alg!==2)throw new Error("書き込んだ値を確認できませんでした．電源を入れ直し，接続し直してください");log(`${names[s.i]}: 計算方法を「周波数領域」に戻しました．`)}
+  catch(e){log(e.message);alert(e.message)}finally{busy=false;refresh()}}
+function waveInfo(){setWarn();const S=slots.filter(s=>s.bus&&!s.lost);if(!S.length){$("wInfo").textContent="";return}
   const n=+$("wN").value,sec=Math.max(...S.map(s=>s.set.fs==null?0:(1024/FS[s.set.fs]+61490/s.bus.baud)*(s.bus.sensors.length)));
   $("wInfo").textContent=S.map(s=>`${names[s.i]}: ${fsText(s.set.fs)}`+(s.set.fs==null?"":`，1回 ${(1024/FS[s.set.fs]).toFixed(2)} 秒分`)).join("　／　")+`　／　所要時間の目安 約${Math.ceil(sec*n)} 秒`}
 $("wN").onchange=waveInfo;$("wStop").onclick=()=>{wStop=true;$("wMsg").textContent="中止しています…"};
 $("wGo").onclick=async()=>{const S=slots.filter(s=>s.bus&&!s.lost&&s.set.fs!=null);if(!S.length)return alert("サンプリングの設定を読めたセンサーがありません．接続し直してください．");
+  if(!confirm("波形を取得します．\nまだ実機で読めることを確かめていない機能です．取得のあと，センサーの電源の入れ直しが必要になることがあります．続けますか？"))return;
   const n=+$("wN").value,W={demo,title:$("title").value.trim()||"測定",memo:$("memo").value.trim(),t0:Date.now(),n,s:[null,null]};
   busy=true;wStop=false;refresh();$("wStop").hidden=false;const pct={};
   const show=()=>{if(!wStop)$("wMsg").textContent=S.map(s=>`${names[s.i]} ${pct[s.i]||""}`).join("　")};
@@ -454,7 +466,9 @@ $("wGo").onclick=async()=>{const S=slots.filter(s=>s.bus&&!s.lost&&s.set.fs!=nul
         if(d)R.caps.push({at,d});else if(!wStop){R.fail++;break}}
       pct[s.i]=`${R.caps.length}回 取得`+(R.fail?`（失敗 ${R.fail}回）`:"");show()}))}
   catch(e){log("波形を取得できませんでした: "+e.message)}
-  finally{busy=false;$("wStop").hidden=true;
+  finally{for(const s of S)if(s.bus&&!s.lost)try{const q={...s.set};await loadSet(s);const c=["fs","base","dr","alg"].filter(k=>q[k]!==s.set[k]);
+      if(c.length)log(`${names[s.i]}: 波形の取得で設定が変わりました（${c.map(k=>`${k} ${q[k]}→${s.set[k]}`).join("，")}）`);else log(`${names[s.i]}: 波形の取得の前後で，設定は変わっていません．`)}catch(e){}
+    busy=false;$("wStop").hidden=true;
     W.s=W.s.map(r=>r&&r.caps.length?r:null);for(const r of W.s)if(r)r.sp=[0,1,2].map(a=>spectrum(r.caps,a,r.fs));
     if(W.s.some(Boolean)){wave=W;$("wMsg").textContent=W.s.filter(Boolean).map(r=>`${r.name} ${r.caps.length}回 取得`+(r.fail?`（失敗 ${r.fail}回）`:"")).join("　");log("波形: "+$("wMsg").textContent)}
     else{$("wMsg").textContent=wStop?"中止しました":"波形を取得できませんでした．「波形_送受信記録」のCSVを保存しました";log($("wMsg").textContent)}
