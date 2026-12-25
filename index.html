@@ -77,7 +77,7 @@ details ul,details ol{margin:8px 0;padding-left:22px}
 <section class="panel">
   <div class="row">
     <label class="f">測定名<input id="title" value="測定1" size="16"></label>
-    <label class="f">読み取る項目<select id="mode"><option value="acc">加速度のみ（速い）</option><option value="all">全項目（加速度・速度・変位・周波数・温度）</option></select></label>
+    <label class="f">読み取る項目<select id="mode"><option value="acc">加速度（X・Y・Z軸）</option><option value="all">全項目（加速度・速度・変位・周波数・温度）</option></select></label>
     <label class="f">読み取り回数の上限<select id="rate"><option value="0">最速</option><option value="200">200 回/秒</option><option value="100">100 回/秒</option><option value="50">50 回/秒</option></select></label>
     <label class="f">測定時間（秒，0＝手動停止）<input id="dur" type="number" min="0" step="1" value="60"></label>
     <button id="rec" class="primary" disabled>記録開始</button>
@@ -146,6 +146,7 @@ details ul,details ol{margin:8px 0;padding-left:22px}
   </ol>
   <ul>
     <li>2台は別々に読み取るため，読み取り時刻に数ミリ秒のずれがあります．大きさ・周波数・比の比較用で，位相や伝わる時間の測定には使えません．</li>
+    <li>「読み取る項目」は，ふつう「加速度（X・Y・Z軸）」を使います．「全項目」は1回に読む量が増えるため，通信速度が低いと読み取り回数が減ります．グラフと周波数の計算は，どちらも加速度を使います．</li>
     <li>解析できる上限は「値の更新回数の半分」の周波数です．それより高い振動が入ると，低い周波数の振動に見えることがあります（折り返し）．</li>
     <li>CSVの加速度の単位は g です．グラフは 1 g = 9.80665 m/s² で換算しています．</li>
     <li>記録中のデータはブラウザのメモリにあります．記録中にページを閉じると失われます．</li>
@@ -156,7 +157,7 @@ details ul,details ol{margin:8px 0;padding-left:22px}
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
-const VER="v1.1（2026-12-25）";$("ver").textContent=VER;
+const VER="v1.2（2026-12-25）";$("ver").textContent=VER;
 const G=9.80665, BAUDS={4800:1,9600:2,19200:3,38400:4,57600:5,115200:6,230400:7};
 const SCAN_BAUD=[9600,115200,230400,57600,38400,19200,4800], SCAN_ADDR=[0x50,0x51,0x52,0x53];
 const hex=a=>"0x"+a.toString(16).toUpperCase().padStart(2,"0");
