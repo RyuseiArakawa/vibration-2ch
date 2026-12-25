@@ -1,0 +1,428 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>振動2点同時計測（WTVB02-485 ×2）</title>
+<style>
+:root{
+  color-scheme:light;
+  --page:#f5f6f7; --surface:#ffffff; --ink:#191919; --ink2:#5d6166; --line:#dcdfe3; --grid:#e8eaed;
+  --s1:#257de0; --s2:#f47230; --accent:#1757ac; --accent-ink:#ffffff; --rec:#c22f30; --ok:#00700f; --bad:#b3261e; --warnbg:#fff4d6;
+}
+@media (prefers-color-scheme:dark){
+  :root{
+    color-scheme:dark;
+    --page:#111213; --surface:#191919; --ink:#efefef; --ink2:#a6a9ad; --line:#35383b; --grid:#2a2c2e;
+    --s1:#338ced; --s2:#e76624; --accent:#6aabf1; --accent-ink:#10151b; --rec:#eb6263; --ok:#4cc45f; --bad:#ff8a80; --warnbg:#3a3015;
+  }
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--page);color:var(--ink);font:15px/1.6 "Segoe UI","Meiryo","Hiragino Sans","Noto Sans JP",sans-serif}
+main{max-width:1240px;margin:0 auto;padding:16px}
+h1{font-size:20px;margin:0}
+h2{font-size:16px;margin:0 0 2px}
+p{margin:0 0 8px}
+header{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;margin-bottom:12px}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:14px;margin-bottom:12px;min-width:0}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+@media (max-width:820px){.two{grid-template-columns:1fr}}
+.row{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:end}
+label.f{display:flex;flex-direction:column;font-size:13px;color:var(--ink2);gap:2px}
+input,select,button{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:6px 10px;min-height:36px;max-width:100%}
+input[type=number]{width:96px}
+button{cursor:pointer}
+button:hover:not(:disabled){border-color:var(--ink2)}
+button:disabled{opacity:.45;cursor:not-allowed}
+button.primary{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+button.rec{background:var(--rec);color:#fff;border-color:var(--rec);font-weight:600}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.key{display:inline-block;width:14px;height:4px;border-radius:2px;vertical-align:middle;margin-right:6px}
+.k1{background:var(--s1)}.k2{background:var(--s2)}
+.sub{font-size:13px;color:var(--ink2)}
+.num{font-variant-numeric:tabular-nums}
+.state{font-size:13px;font-weight:600}.state.ok{color:var(--ok)}.state.bad{color:var(--bad)}
+.live{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:10px 0}
+.live div{border-top:1px solid var(--line);padding-top:4px;min-width:0}
+.live b{display:block;font-size:19px;font-weight:600;white-space:nowrap}
+.banner{background:var(--warnbg);border:1px solid var(--line);border-radius:8px;padding:10px 14px;margin-bottom:12px}
+.chart{position:relative;margin-top:6px}
+canvas{display:block;width:100%;touch-action:pan-y}
+.tip{position:absolute;pointer-events:none;background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:6px 10px;font-size:13px;box-shadow:0 2px 8px #0003;white-space:nowrap;display:none;z-index:2}
+.legend{display:flex;flex-wrap:wrap;gap:4px 18px;font-size:13px;color:var(--ink2)}
+.tw{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:right;padding:5px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+th:first-child,td:first-child{text-align:left}
+th{font-weight:600;color:var(--ink2);font-size:13px}
+details>summary{cursor:pointer;font-weight:600}
+details ul,details ol{margin:8px 0;padding-left:22px}
+#log{height:120px;overflow:auto;font:12px/1.6 Consolas,"MS Gothic",monospace;white-space:pre-wrap;color:var(--ink2);margin-top:8px}
+#clock{font-size:22px;font-weight:600;min-width:90px}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <div><h1>振動2点同時計測</h1><div class="sub">WTVB02-485 ×2（USB-RS485変換器で接続）</div></div>
+  <div class="row"><button id="demo">デモで試す</button><button id="swap">センサー1⇄2 入れ替え</button></div>
+</header>
+
+<div class="banner" id="nosupport" hidden>このブラウザは USB シリアル通信に対応していません．<b>パソコンの Chrome または Edge</b> で開いてください．「デモで試す」は使えます．</div>
+<div class="banner" id="demobanner" hidden><b>デモ表示中：</b>計算で作った模擬データです．実際の測定値ではありません．CSV の名前には DEMO が付きます．</div>
+
+<div class="two" id="cards"></div>
+
+<section class="panel">
+  <div class="row">
+    <label class="f">測定名<input id="title" value="測定1" size="16"></label>
+    <label class="f">読み取る項目<select id="mode"><option value="acc">加速度のみ（速い）</option><option value="all">全項目（加速度・速度・変位・周波数・温度）</option></select></label>
+    <label class="f">読み取り回数の上限<select id="rate"><option value="0">最速</option><option value="200">200 回/秒</option><option value="100">100 回/秒</option><option value="50">50 回/秒</option></select></label>
+    <label class="f">測定時間（秒，0＝手動停止）<input id="dur" type="number" min="0" step="1" value="60"></label>
+    <button id="rec" class="primary" disabled>記録開始</button>
+    <span id="clock" class="num" aria-live="off">0.0 秒</span>
+  </div>
+  <div class="row" style="margin-top:12px">
+    <button id="csvRaw" disabled>生データCSV（センサーごと）</button>
+    <button id="csvSync" disabled>時刻をそろえたCSV（2台を横並び）</button>
+    <button id="csvSpec" disabled>周波数特性CSV</button>
+    <span class="sub" id="recinfo">記録を止めると，生データCSVが自動で保存されます．</span>
+  </div>
+</section>
+
+<section class="panel">
+  <div class="row" style="justify-content:space-between">
+    <div class="row">
+      <label class="f">軸<select id="axis"><option value="0">X</option><option value="1">Y</option><option value="2" selected>Z</option></select></label>
+      <label class="f">解析の対象<select id="vsel"><option value="live">今の振動（直近30秒）</option><option value="rec">直前の記録</option></select></label>
+      <label class="f">波形の表示幅<select id="span"><option value="2">2 秒</option><option value="5" selected>5 秒</option><option value="15">15 秒</option></select></label>
+      <label class="f">周波数の細かさ<select id="seg"><option value="2">粗い（約0.5 Hz）</option><option value="4" selected>標準（約0.25 Hz）</option><option value="8">細かい（約0.125 Hz）</option></select></label>
+    </div>
+    <div class="legend"><span><i class="key k1"></i><span id="lg1"></span></span><span><i class="key k2"></i><span id="lg2"></span></span></div>
+  </div>
+</section>
+
+<section class="panel"><h2>加速度の波形</h2><div class="sub">重力などの一定成分を引いた値（m/s²）．2台とも同じ縦軸です．</div>
+  <div class="chart"><canvas id="cw1" height="150"></canvas><div class="tip"></div></div>
+  <div class="chart"><canvas id="cw2" height="150"></canvas><div class="tip"></div></div>
+</section>
+
+<section class="panel"><h2>周波数ごとの振動の大きさ</h2><div class="sub" id="specNote">加速度の振幅（m/s²，対数目盛）</div>
+  <div class="chart"><canvas id="cs" height="270"></canvas><div class="tip"></div></div>
+</section>
+
+<div class="two">
+<section class="panel"><h2>伝わり方の比（センサー2 ÷ センサー1）</h2><div class="sub">1より大きい周波数では，センサー2の位置の方が大きく揺れています．</div>
+  <div class="chart"><canvas id="ct" height="230"></canvas><div class="tip"></div></div></section>
+<section class="panel"><h2>コヒーレンス（比の信頼度，0〜1）</h2><div class="sub">低い周波数帯の比は，ノイズなどの影響が大きいので使わないでください．</div>
+  <div class="chart"><canvas id="cc" height="230"></canvas><div class="tip"></div></div></section>
+</div>
+
+<section class="panel"><h2>まとめ</h2><div class="sub" id="sumNote"></div><div class="tw"><table id="tbl"></table></div></section>
+
+<section class="panel"><details><summary>センサーの設定（通信速度・アドレス・検出周期・カットオフ）</summary>
+  <p class="sub" style="margin-top:8px">設定はセンサー本体に保存されます．レジスタ番地は同シリーズ WTVB01-485 の説明書に基づきます．書き込んだあと読み直して確認します．</p>
+  <div class="row">
+    <label class="f">対象<select id="cfgS"><option value="0">センサー1</option><option value="1">センサー2</option></select></label>
+    <button id="cfgRead">今の設定を読む</button><span id="cfgNow" class="num"></span>
+  </div>
+  <div class="row" style="margin-top:10px">
+    <label class="f">項目<select id="cfgItem"><option value="baud">通信速度（bps）</option><option value="rate">検出周期（Hz）</option><option value="cut">カットオフ周波数（Hz）</option><option value="addr">アドレス（例 0x51）</option></select></label>
+    <label class="f">新しい値<input id="cfgVal" value="230400" size="10"></label>
+    <button id="cfgWrite">センサーに書き込む</button>
+  </div>
+</details></section>
+
+<section class="panel"><details><summary>使い方と注意</summary>
+  <ol>
+    <li>USB-RS485変換器をパソコンにつなぎます．センサー1台に変換器1つの構成が一番速く読めます．</li>
+    <li>「センサー1を接続」を押し，COMポートを選びます．通信速度とアドレスは自動で探します．</li>
+    <li>センサー2も同じように接続します．1つの変換器に2台つないだ場合は，1回の接続で2台とも見つかります（事前に片方のアドレスを変えておく必要があります）．</li>
+    <li>片方を指で軽く叩き，どちらの波形が揺れるか確かめます．逆なら「入れ替え」を押します．</li>
+    <li>「記録開始」を押します．止めるとCSVが保存されます．</li>
+  </ol>
+  <ul>
+    <li>2台は別々に読み取るため，読み取り時刻に数ミリ秒のずれがあります．大きさ・周波数・比の比較用で，位相や伝わる時間の測定には使えません．</li>
+    <li>解析できる上限は「値の更新回数の半分」の周波数です．それより高い振動が入ると，低い周波数の振動に見えることがあります（折り返し）．</li>
+    <li>CSVの加速度の単位は g です．グラフは 1 g = 9.80665 m/s² で換算しています．</li>
+    <li>記録中のデータはブラウザのメモリにあります．記録中にページを閉じると失われます．</li>
+  </ul>
+</details><div id="log" role="log" aria-label="動作ログ"></div></section>
+</main>
+
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const G=9.80665, BAUDS={4800:1,9600:2,19200:3,38400:4,57600:5,115200:6,230400:7};
+const SCAN_BAUD=[9600,115200,230400,57600,38400,19200,4800], SCAN_ADDR=[0x50,0x51,0x52,0x53];
+const hex=a=>"0x"+a.toString(16).toUpperCase().padStart(2,"0");
+const pad=(n,w=2)=>String(n).padStart(w,"0");
+function log(m){const d=new Date(),e=$("log");e.textContent+=`${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())} ${m}\n`;e.scrollTop=e.scrollHeight}
+
+/* 裏のタブでも遅くならない待ち時間（Worker のタイマー） */
+let tick=null,tickId=0;const tickMap=new Map();
+try{tick=new Worker(URL.createObjectURL(new Blob(["onmessage=e=>setTimeout(()=>postMessage(e.data[0]),e.data[1])"])));
+  tick.onmessage=e=>{const f=tickMap.get(e.data);tickMap.delete(e.data);f&&f()};tick.onerror=()=>{tick=null;for(const f of tickMap.values())f();tickMap.clear()}}catch(e){tick=null}
+const sleep=ms=>new Promise(r=>{if(tick){const i=++tickId;tickMap.set(i,r);tick.postMessage([i,ms])}else setTimeout(r,ms)});
+
+/* ---------- Modbus RTU ---------- */
+function crc16(a,n=a.length){let c=0xFFFF;for(let i=0;i<n;i++){c^=a[i];for(let k=0;k<8;k++)c=c&1?(c>>1)^0xA001:c>>1}return c}
+function frame(addr,fn,reg,val){const b=new Uint8Array(8);b.set([addr,fn,reg>>8,reg&255,val>>8,val&255]);const c=crc16(b,6);b[6]=c&255;b[7]=c>>8;return b}
+function parse(r,addr,count){const n=5+count*2;if(!r||r.length<n||r[0]!==addr||r[1]!==3||r[2]!==count*2)return null;
+  if(crc16(r,n-2)!==(r[n-2]|r[n-1]<<8))return null;
+  const o=new Array(count);for(let i=0;i<count;i++)o[i]=((r[3+2*i]<<8|r[4+2*i])<<16)>>16;return o}
+
+class Bus{ /* 1つのCOMポート．上に1台または2台のセンサー */
+  constructor(port){this.port=port;this.baud=0;this.buf=[];this.need=0;this.wake=null;this.lock=Promise.resolve();this.sensors=[];this.run=false;this.dead=false}
+  async open(baud){await this.port.open({baudRate:baud,dataBits:8,parity:"none",stopBits:1,bufferSize:4096});this.baud=baud;this.buf=[];
+    this.reader=this.port.readable.getReader();this.writer=this.port.writable.getWriter();this.pump=this._pump()}
+  async _pump(){try{for(;;){const{value,done}=await this.reader.read();if(done)break;for(const b of value)this.buf.push(b);if(this.wake&&this.buf.length>=this.need){const w=this.wake;this.wake=null;w()}}}
+    catch(e){this.dead=true;if(this.wake){const w=this.wake;this.wake=null;w()}}}
+  async close(){try{await this.reader.cancel()}catch(e){}try{await this.pump}catch(e){}try{this.reader.releaseLock()}catch(e){}
+    try{this.writer.releaseLock()}catch(e){}try{await this.port.close()}catch(e){}}
+  async reopen(baud){await this.close();await this.open(baud)}
+  exclusive(fn){const p=this.lock.then(fn,fn);this.lock=p.catch(()=>{});return p}
+  async _tx(req,n,to){this.buf.length=0;this.need=n;await this.writer.write(req);
+    if(this.buf.length<n&&!this.dead)await new Promise(r=>{let done=false;const f=()=>{if(!done){done=true;r()}};this.wake=f;sleep(to).then(()=>{if(this.wake===f)this.wake=null;f()})});
+    if(this.dead)throw new Error("USBの接続が切れました");return this.buf.slice()}
+  timeout(n){return Math.max(60,Math.ceil((8+n)*10000/this.baud)+50)}
+  async _read(addr,reg,cnt){const n=5+2*cnt;return parse(await this._tx(frame(addr,3,reg,cnt),n,this.timeout(n)),addr,cnt)}
+  read(addr,reg,cnt){return this.exclusive(()=>this._read(addr,reg,cnt))}
+  async _write(addr,reg,val){await this._tx(frame(addr,6,reg,val),8,this.timeout(8))}
+}
+
+/* ---------- 計測の状態 ---------- */
+class Store{constructor(){this.t=[];this.wall=[];this.ms=[];this.v=[]}
+  push(t,wall,ms,v){this.t.push(t);this.wall.push(wall);this.ms.push(ms);this.v.push(v)}
+  trim(keep){if(this.t.length>keep*1.5){const k=this.t.length-keep;for(const a of[this.t,this.wall,this.ms,this.v])a.splice(0,k)}}}
+const mkSlot=i=>({i,bus:null,addr:0x50,live:new Store(),rec:null,err:0,recErr:0,lost:false});
+let view="live", slots=[mkSlot(0),mkSlot(1)], buses=[], recording=false, recT0=0, recDur=0, recEnd=0, lastRec=null, demo=false, busy=false;
+let names=["センサー1","センサー2"];
+try{const s=JSON.parse(localStorage.getItem("vib2")||"{}");if(Array.isArray(s.names)&&s.names.length===2)names=s.names.map(String)}catch(e){}
+const saveNames=()=>{try{localStorage.setItem("vib2",JSON.stringify({names}))}catch(e){}};
+
+/* ---------- 画面：センサーの欄 ---------- */
+$("cards").innerHTML=[0,1].map(i=>`<section class="panel"><div class="row" style="justify-content:space-between;align-items:center">
+ <h2><i class="key k${i+1}"></i>センサー${i+1}</h2><span class="state bad" id="st${i}">未接続</span></div>
+ <div class="row" style="margin-top:6px"><label class="f">取り付け場所（ファイル名に入ります）<input id="nm${i}" size="18"></label>
+ <button id="cn${i}">センサー${i+1}を接続</button><button id="dc${i}" disabled>切断</button></div>
+ <div class="live num">${["X","Y","Z"].map((a,k)=>`<div><span class="sub">${a} の揺れ（RMS）</span><b id="lv${i}${k}">–</b></div>`).join("")}</div>
+ <div class="sub num" id="rt${i}">&nbsp;</div></section>`).join("");
+[0,1].forEach(i=>{$("nm"+i).value=names[i];$("nm"+i).oninput=e=>{names[i]=e.target.value.trim()||"センサー"+(i+1);saveNames();legend()};
+  $("cn"+i).onclick=()=>connect(i);$("dc"+i).onclick=()=>disconnect(i)});
+function legend(){$("lg1").textContent=names[0];$("lg2").textContent=names[1]}legend();
+
+function refresh(){[0,1].forEach(i=>{const s=slots[i],e=$("st"+i),on=!!s.bus&&!s.lost;
+  e.className="state "+(on?"ok":"bad");e.textContent=on?`接続中 ${s.bus.baud} bps / ${hex(s.addr)}`:s.lost?"接続が切れました":"未接続";
+  $("cn"+i).disabled=busy||recording||on||(!("serial"in navigator));$("dc"+i).disabled=busy||recording||!s.bus});
+  const any=slots.some(s=>s.bus&&!s.lost);
+  $("rec").disabled=!recording&&(!any||busy);$("rec").textContent=recording?"記録停止":"記録開始";$("rec").className=recording?"rec":"primary";
+  for(const id of["mode","rate","dur","title","nm0","nm1"])$(id).disabled=recording;
+  $("swap").disabled=$("demo").disabled=recording||busy;$("cfgRead").disabled=$("cfgWrite").disabled=recording||busy||!any;
+  $("demo").textContent=demo?"デモを終了":"デモで試す";$("demobanner").hidden=!demo;
+  const has=!!lastRec&&!recording;if(!has)view="live";$("vsel").value=view;$("vsel").options[1].disabled=!has;$("csvRaw").disabled=$("csvSync").disabled=$("csvSpec").disabled=!has}
+
+/* ---------- 接続 ---------- */
+async function detect(bus){for(const b of SCAN_BAUD){if(bus.baud)await bus.reopen(b);else await bus.open(b);const hit=[];
+  for(const a of SCAN_ADDR){let r=await bus.read(a,0x40,1);if(!r&&a===0x50)r=await bus.read(a,0x40,1);if(r)hit.push(a)}
+  if(hit.length)return hit}return[]}
+function attach(i,bus,addr){const s=mkSlot(i);s.bus=bus;s.addr=addr;slots[i]=s;bus.sensors.push(s)}
+async function connect(i){let port;
+  try{port=await navigator.serial.requestPort()}catch(e){if(e.name!=="NotFoundError")log("ポートを選べませんでした: "+e.message);return}
+  if(buses.some(b=>b.port===port)){log("そのポートはもう使っています．別の変換器を選んでください．");alert("そのポートはもう一方のセンサーで使っています．別のCOMポートを選んでください．");return}
+  await attachPort(i,port)}
+async function attachPort(i,port){busy=true;refresh();$("st"+i).textContent="センサーを探しています…";const bus=new Bus(port);
+  try{const hit=await detect(bus);
+    if(!hit.length){await bus.close();log(`センサー${i+1}: 応答がありません．電源・A/B線・変換器を確認してください．`);alert("センサーから応答がありません．\n・センサーの電源\n・A線とB線の向き\n・選んだCOMポート\n・1つの変換器に同じアドレスの2台をつないでいないか\nを確認してください．");return}
+    await dropSlot(i);attach(i,bus,hit[0]);buses.push(bus);log(`センサー${i+1}: ${bus.baud} bps / ${hex(hit[0])} で接続しました．`);
+    const o=1-i;if(hit.length>1&&(!slots[o].bus||slots[o].lost)){await dropSlot(o);attach(o,bus,hit[1]);log(`センサー${o+1}: 同じ変換器の ${hex(hit[1])} を割り当てました．`)}
+    if(bus.baud<115200)log(`通信速度が ${bus.baud} bps なので読み取りが遅くなります．「センサーの設定」で 230400 に変えると速くなります．`);
+    loop(bus)}
+  catch(e){log("接続できませんでした: "+e.message);await bus.close();alert("ポートを開けませんでした．WitMotionのソフトや送り速度ロガーなど，同じポートを使うソフトを閉じてください．\n\n"+e.message)}
+  finally{busy=false;refresh()}}
+async function dropSlot(i){const s=slots[i],bus=s.bus;slots[i]=mkSlot(i);if(!bus)return;bus.sensors=bus.sensors.filter(x=>x!==s);
+  if(!bus.sensors.length){bus.run=false;await bus.lock;await bus.close();buses=buses.filter(b=>b!==bus)}}
+async function disconnect(i){busy=true;refresh();await dropSlot(i);log(`センサー${i+1}を切断しました．`);busy=false;refresh()}
+
+/* ---------- 連続読み取り ---------- */
+async function loop(bus){bus.run=true;let next=performance.now();
+  while(bus.run){const cnt=$("mode").value==="acc"?3:19;
+    for(const s of bus.sensors.slice()){let a,b,v;
+      try{await bus.exclusive(async()=>{if(!bus.run)return;a=performance.now();v=await bus._read(s.addr,0x34,cnt);b=performance.now()})}
+      catch(e){bus.run=false;for(const x of bus.sensors)x.lost=true;log(`${bus.sensors.map(x=>names[x.i]).join("・")}: ${e.message}${recording?"（もう一方の記録は続けます）":""}`);refresh();if(recording&&slots.every(x=>!x.bus||x.lost))stopRec();return}
+      if(a===undefined)return;
+      if(!v){s.err++;if(recording)s.recErr++;continue}
+      const t=(a+b)/2;s.live.push(t,performance.timeOrigin+t,b-a,v);s.live.trim(20000);
+      if(recording&&s.rec&&t>=recT0)s.rec.push(t,performance.timeOrigin+t,b-a,v)}
+    if(recording&&recDur>0&&performance.now()-recT0>=recDur*1000)stopRec();
+    const hz=+$("rate").value;if(hz){next+=1000/hz;const d=next-performance.now();if(d>0)await sleep(d);else next=performance.now()}else next=performance.now()}}
+
+/* ---------- 記録 ---------- */
+function startRec(){for(const s of slots){s.rec=s.bus&&!s.lost?new Store():null;s.recErr=0}
+  recDur=Math.max(0,+$("dur").value||0);recT0=performance.now();recording=true;
+  const n=slots.filter(s=>s.rec).length;log(`記録開始（${n}台）`+(n<2?"：1台だけです！":""));refresh()}
+function stopRec(){if(!recording)return;recording=false;recEnd=performance.now();const d=new Date(performance.timeOrigin+recT0);
+  lastRec={t0:recT0,demo,title:$("title").value.trim()||"測定",
+    stamp:`${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`,
+    s:slots.map((s,i)=>s.rec&&s.rec.t.length>1?{i,name:names[i],addr:s.addr,d:s.rec,err:s.recErr}:null)};
+  const info=lastRec.s.map((s,i)=>s?`${s.name} ${s.d.t.length}行（${pollRate(s.d).toFixed(0)}回/秒，通信エラー${s.err}回）`:`センサー${i+1} データなし`).join(" ／ ");
+  log("記録終了: "+info);$("recinfo").textContent="直前の記録: "+info;refresh();
+  if(lastRec.s.some(Boolean))saveRaw();else{lastRec=null;refresh()}analyse(true)}
+$("rec").onclick=()=>recording?stopRec():startRec();
+addEventListener("beforeunload",e=>{if(recording){e.preventDefault();e.returnValue=""}});
+
+/* ---------- CSV ---------- */
+const HEAD=["timestamp","elapsed_s","sensor","address","ax_g","ay_g","az_g","vx_mm_s","vy_mm_s","vz_mm_s","dx_um","dy_um","dz_um","hzx","hzy","hzz","temp_c","read_ms"];
+const safe=s=>s.replace(/[\\/:*?"<>|\s,]/g,"_");
+const q=s=>/[",\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;
+function iso(ms){const d=new Date(ms),f=Math.floor((ms%1000+1000)%1000*1000);return`${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(f,6)}`}
+function save(name,lines){const u=URL.createObjectURL(new Blob(["\ufeff",lines.join("\r\n"),"\r\n"],{type:"text/csv;charset=utf-8"})),a=document.createElement("a");
+  a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),30000);log("保存: "+name)}
+const base=()=>(lastRec.demo?"DEMO_":"")+safe(lastRec.title);
+function rawLines(s){const L=[HEAD.join(",")],d=s.d;for(let k=0;k<d.t.length;k++){const v=d.v[k],a=[0,1,2].map(j=>(v[j]*16/32768).toFixed(5));
+  const rest=v.length>3?[6,7,8,13,14,15,16,17,18].map(j=>v[j]).concat((v[12]/100).toFixed(2)):Array(10).fill("");
+  L.push([iso(d.wall[k]),((d.t[k]-lastRec.t0)/1000).toFixed(4),q(s.name),hex(s.addr),...a,...rest,d.ms[k].toFixed(2)].join(","))}return L}
+async function saveRaw(){for(const s of lastRec.s)if(s){save(`${base()}_VIB${s.i+1}_${safe(s.name)}_${lastRec.stamp}.csv`,rawLines(s));await sleep(300)}}
+$("csvRaw").onclick=saveRaw;
+$("csvSync").onclick=()=>{const r=resample(lastRec.s.map(s=>s&&s.d));if(!r)return alert("データが短すぎます．");
+  const L=[["elapsed_s",...lastRec.s.flatMap((s,i)=>s?["ax","ay","az"].map(a=>`s${i+1}_${a}_g`):[])].join(",")];
+  for(let k=0;k<r.n;k++)L.push([((r.t0-lastRec.t0)/1000+k/r.fs).toFixed(5),...r.x.flatMap(x=>x?x.map(c=>(c[k]/G).toFixed(5)):[])].join(","));
+  save(`${base()}_sync_${lastRec.stamp}.csv`,L)};
+$("csvSpec").onclick=()=>{const A=[0,1,2].map(ax=>spectra(lastRec.s.map(s=>s&&s.d),ax));if(!A[0])return alert("周波数の計算には，もう少し長い記録が必要です．");
+  const h=["freq_hz"],nm=["x","y","z"];lastRec.s.forEach((s,i)=>s&&nm.forEach(a=>h.push(`s${i+1}_a${a}_amp_m_s2`)));
+  const both=A[0].amp[0]&&A[0].amp[1];if(both){nm.forEach(a=>h.push(`ratio_s2_s1_${a}`));nm.forEach(a=>h.push(`coherence_${a}`))}
+  const L=[h.join(",")];A[0].f.forEach((f,k)=>{const o=[f.toFixed(4)];[0,1].forEach(i=>A[0].amp[i]&&A.forEach(r=>o.push(r.amp[i][k].toExponential(5))));
+    if(both){A.forEach(r=>o.push(r.ratio?r.ratio[k].toExponential(5):""));A.forEach(r=>o.push(r.coh?r.coh[k].toFixed(4):""))}L.push(o.join(","))});
+  save(`${base()}_spectrum_${lastRec.stamp}.csv`,L)};
+
+/* ---------- 解析 ---------- */
+function pollRate(d){const n=d.t.length;return n>1?(n-1)*1000/(d.t[n-1]-d.t[0]):0}
+function updRate(d){let c=0;const n=d.t.length;for(let k=1;k<n;k++){const a=d.v[k],b=d.v[k-1];if(a[0]!==b[0]||a[1]!==b[1]||a[2]!==b[2])c++}return n>1?c*1000/(d.t[n-1]-d.t[0]):0}
+function resample(ds){const D=ds.filter(d=>d&&d.t.length>8);if(!D.length)return null;
+  const t0=Math.max(...D.map(d=>d.t[0])),t1=Math.min(...D.map(d=>d.t[d.t.length-1])),fs=Math.min(...D.map(pollRate)),n=Math.floor((t1-t0)/1000*fs);if(n<16)return null;
+  const x=ds.map(d=>{if(!d||d.t.length<=8)return null;const o=[0,1,2].map(()=>new Float64Array(n));let j=0;
+    for(let k=0;k<n;k++){const t=t0+k*1000/fs;while(j<d.t.length-2&&d.t[j+1]<t)j++;const w=Math.min(1,Math.max(0,(t-d.t[j])/(d.t[j+1]-d.t[j])));
+      for(let a=0;a<3;a++)o[a][k]=(d.v[j][a]*(1-w)+d.v[j+1][a]*w)*16/32768*G}return o});
+  return{t0,fs,n,x,lim:Math.min(...D.map(updRate),fs)/2}}
+function fft(re,im){const n=re.length;for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){[re[i],re[j]]=[re[j],re[i]];[im[i],im[j]]=[im[j],im[i]]}}
+  for(let L=2;L<=n;L<<=1){const h=L>>1,c0=Math.cos(2*Math.PI/L),s0=-Math.sin(2*Math.PI/L);for(let i=0;i<n;i+=L){let c=1,s=0;for(let k=0;k<h;k++){const p=i+k,r=p+h,a=re[r]*c-im[r]*s,b=re[r]*s+im[r]*c;re[r]=re[p]-a;im[r]=im[p]-b;re[p]+=a;im[p]+=b;const c2=c*c0-s*s0;s=c*s0+s*c0;c=c2}}}}
+function spectra(ds,ax){const r=resample(ds);if(!r)return null;let N=Math.pow(2,Math.round(Math.log2(r.fs*+$("seg").value)));while(N>r.n)N>>=1;if(N<32)return null;
+  const w=Float64Array.from({length:N},(_,k)=>.5-.5*Math.cos(2*Math.PI*k/N)),sw=N/2,H=N/2,M=Math.floor((r.n-N)/H)+1;
+  const P=[0,1].map(()=>new Float64Array(H+1)),cr=new Float64Array(H+1),ci=new Float64Array(H+1);
+  for(let m=0;m<M;m++){const F=r.x.map(x=>{if(!x)return null;const c=x[ax],re=new Float64Array(N),im=new Float64Array(N);let mu=0;for(let k=0;k<N;k++)mu+=c[m*H+k];mu/=N;for(let k=0;k<N;k++)re[k]=(c[m*H+k]-mu)*w[k];fft(re,im);return[re,im]});
+    for(let k=0;k<=H;k++){for(let i=0;i<2;i++)if(F[i])P[i][k]+=F[i][0][k]**2+F[i][1][k]**2;
+      if(F[0]&&F[1]){cr[k]+=F[0][0][k]*F[1][0][k]+F[0][1][k]*F[1][1][k];ci[k]+=F[0][0][k]*F[1][1][k]-F[0][1][k]*F[1][0][k]}}}
+  const f=[],amp=r.x.map(x=>x?[]:null),both=r.x[0]&&r.x[1],ok=both&&M>=4,ratio=ok?[]:null,coh=ok?[]:null;
+  for(let k=2;k<=H;k++){const fr=k*r.fs/N;if(fr>r.lim)break;f.push(fr);for(let i=0;i<2;i++)if(amp[i])amp[i].push(2/sw*Math.sqrt(P[i][k]/M));
+    if(ok){const c2=cr[k]**2+ci[k]**2;ratio.push(P[0][k]?Math.sqrt(c2)/P[0][k]:NaN);coh.push(P[0][k]*P[1][k]?c2/(P[0][k]*P[1][k]):0)}}
+  return f.length>4?{f,amp,ratio,coh,M,fs:r.fs,N,lim:r.lim,sec:r.n/r.fs}:null}
+function tail(d,sec){const n=d.t.length;if(!n)return null;const t=d.t[n-1]-sec*1000;let k=n-1;while(k>0&&d.t[k-1]>=t)k--;return{t:d.t.slice(k),v:d.v.slice(k)}}
+function rms(d){if(!d||d.t.length<2)return null;return[0,1,2].map(a=>{let m=0,s=0;for(const v of d.v)m+=v[a];m/=d.v.length;for(const v of d.v)s+=(v[a]-m)**2;return Math.sqrt(s/d.v.length)*16/32768*G})}
+
+/* ---------- グラフ ---------- */
+const css=n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const fmt=v=>!isFinite(v)?"–":v===0?"0":Math.abs(v)>=100?v.toFixed(0):Math.abs(v)>=1?v.toFixed(2):Math.abs(v)>=.01?v.toFixed(3):v.toExponential(1);
+function nice(a,b,n){const s=(b-a)/n,p=10**Math.floor(Math.log10(s)),m=s/p,st=(m<1.5?1:m<3.5?2:m<7.5?5:10)*p,o=[];for(let v=Math.ceil(a/st-1e-9)*st;v<=b+st*1e-6;v+=st)o.push(Math.abs(v)<st*1e-6?0:+v.toPrecision(10));return o}
+const hover={};
+function chart(id,o){const cv=$(id),W=cv.clientWidth,H=+(cv.dataset.h||(cv.dataset.h=cv.getAttribute("height"))),dpr=devicePixelRatio||1;
+  if(!W)return;if(cv.width!==Math.round(W*dpr)||cv.height!==Math.round(H*dpr)){cv.width=Math.round(W*dpr);cv.height=Math.round(H*dpr);cv.style.height=H+"px"}
+  const g=cv.getContext("2d");g.setTransform(dpr,0,0,dpr,0,0);g.clearRect(0,0,W,H);g.font='12px "Segoe UI",Meiryo,sans-serif';
+  const ink=css("--ink2"),L=58,R=12,T=22,B=o.noX?8:34,pw=W-L-R,ph=H-T-B;cv._o=null;
+  g.fillStyle=ink;g.textBaseline="alphabetic";g.textAlign="left";g.fillText(o.ylabel,4,13);
+  if(o.msg){g.textAlign="center";g.fillText(o.msg,L+pw/2,T+ph/2);return}
+  const[x0,x1]=o.x,ly=o.log?Math.log10:v=>v,y0=ly(o.y[0]),y1=ly(o.y[1]),X=v=>L+(v-x0)/(x1-x0)*pw,Y=v=>T+ph-(ly(v)-y0)/(y1-y0)*ph;
+  const yt=o.log?Array.from({length:Math.floor(y1+1e-9)-Math.ceil(y0-1e-9)+1},(_,k)=>10**(Math.ceil(y0-1e-9)+k)):nice(o.y[0],o.y[1],4);
+  g.lineWidth=1;g.strokeStyle=css("--grid");g.textAlign="right";g.textBaseline="middle";
+  for(const v of yt){const y=Math.round(Y(v))+.5;g.beginPath();g.moveTo(L,y);g.lineTo(L+pw,y);g.stroke();g.fillText(o.log&&v<.01?"10"+[...String(Math.round(Math.log10(v)))].map(c=>"⁻⁰¹²³⁴⁵⁶⁷⁸⁹"["-0123456789".indexOf(c)]).join(""):o.log?String(+v.toPrecision(2)):String(v),L-6,y)}
+  if(!o.noX){g.textAlign="center";g.textBaseline="top";for(const v of nice(x0,x1,Math.max(3,Math.min(10,pw/70)))){g.fillText(String(v),X(v),T+ph+5)}g.textAlign="right";g.fillText(o.xlabel,L+pw,T+ph+20)}
+  if(o.ref!=null){g.strokeStyle=ink;g.beginPath();g.moveTo(L,Y(o.ref));g.lineTo(L+pw,Y(o.ref));g.stroke()}
+  g.save();g.beginPath();g.rect(L,T-2,pw,ph+4);g.clip();g.lineWidth=2;g.lineJoin="round";
+  for(const s of o.s){g.strokeStyle=css(s.c);g.beginPath();let pen=false;for(let k=0;k<s.x.length;k++){let v=s.v[k];if(!isFinite(v)){pen=false;continue}if(o.log&&v<=0)v=o.y[0];const a=X(s.x[k]),b=Y(v);pen?g.lineTo(a,b):g.moveTo(a,b);pen=true}g.stroke()}
+  g.restore();cv._o={o,X,x0,x1,L,pw,T,ph};
+  const h=hover[id];if(h!=null)showTip(cv,g,h)}
+function showTip(cv,g,px){const{o,X,x0,x1,L,pw,T,ph}=cv._o,tip=cv.nextElementSibling;const xv=x0+(px-L)/pw*(x1-x0);if(px<L||px>L+pw||!o.s.length){tip.style.display="none";return}
+  let xs=null;const rows=o.s.map(s=>{let a=0,b=s.x.length-1;if(b<0)return"";while(b-a>1){const m=(a+b)>>1;s.x[m]<xv?a=m:b=m}const k=Math.abs(s.x[a]-xv)<Math.abs(s.x[b]-xv)?a:b;if(xs==null)xs=s.x[k];
+    const d=document.createElement("span");d.textContent=s.n;return`<div><i class="key" style="background:${css(s.c)}"></i>${d.innerHTML} <b class="num">${fmt(s.v[k])}</b> ${o.unit||""}</div>`});
+  g.strokeStyle=css("--ink2");g.lineWidth=1;g.beginPath();g.moveTo(X(xs),T);g.lineTo(X(xs),T+ph);g.stroke();
+  tip.innerHTML=`<div class="sub num">${xs.toFixed(2)} ${o.xu}</div>`+rows.join("");tip.style.display="block";const w=tip.offsetWidth;tip.style.left=(X(xs)+12+w>L+pw?X(xs)-w-12:X(xs)+12)+"px";tip.style.top=T+"px"}
+for(const id of["cw1","cw2","cs","ct","cc"]){const c=$(id);c.onpointermove=e=>{hover[id]=e.offsetX;if(c._o)chart(id,c._o.o)};c.onpointerleave=()=>{hover[id]=null;c.nextElementSibling.style.display="none";if(c._o)chart(id,c._o.o)}}
+
+/* 波形は止まったら最後の記録，動いていれば最新を表示 */
+function drawWave(){const sp=+$("span").value,ax=+$("axis").value,now=performance.now();
+  const on=slots.map(s=>s.bus&&!s.lost),D=slots.map((s,i)=>on[i]?tail(s.live,sp):null);let mx=0;
+  const S=D.map((d,i)=>{if(!d||d.t.length<2)return null;let m=0;for(const v of d.v)m+=v[ax];m/=d.v.length;const x=d.t.map(t=>(t-now)/1000),v=d.v.map(a=>{const z=(a[ax]-m)*16/32768*G;if(Math.abs(z)>mx)mx=Math.abs(z);return z});return{x,v,c:i?"--s2":"--s1",n:names[i]}});
+  mx=Math.max(mx*1.1,.02);const p=10**Math.floor(Math.log10(mx)),m=mx/p;mx=(m<=2?2:m<=5?5:10)*p;
+  S.forEach((s,i)=>chart(i?"cw2":"cw1",s?{s:[s],x:[-sp,0],y:[-mx,mx],ylabel:names[i]+"（m/s²）",xlabel:"現在からの時刻（秒）",xu:"秒",unit:"m/s²"}:{msg:"未接続",ylabel:names[i]+"（m/s²）"}))}
+function analyse(force){const useRec=!recording&&lastRec&&view==="rec";const ds=useRec?lastRec.s.map(s=>s&&s.d):slots.map(s=>recording?s.rec:s.bus&&!s.lost?tail(s.live,30):null);
+  const lab=useRec?lastRec.s.map((s,i)=>s?s.name:names[i]):names,ax=+$("axis").value,A="XYZ"[ax];
+  const r=spectra(ds,ax),src=useRec?`記録「${lastRec.title}」全体`:recording?"記録中のデータ":"直近30秒";
+  if(!r){for(const[id,l]of[["cs","m/s²"],["ct","倍"],["cc",""]])chart(id,{msg:"データを待っています",ylabel:l});$("tbl").innerHTML="";$("sumNote").textContent="接続すると表示されます．";return}
+  $("specNote").textContent=`${A}軸の加速度振幅（m/s²，対数目盛）．${src}（${r.sec.toFixed(0)}秒，${r.M}回平均，${(r.fs/r.N).toFixed(2)} Hz刻み，表示の上限 ${r.lim.toFixed(0)} Hz）`;
+  const all=r.amp.filter(Boolean).flat().filter(v=>v>0),xr=[0,r.f[r.f.length-1]];
+  chart("cs",{s:r.amp.map((a,i)=>a&&{x:r.f,v:a,c:i?"--s2":"--s1",n:lab[i]}).filter(Boolean),x:xr,y:[10**Math.floor(Math.log10(Math.min(...all))),10**Math.ceil(Math.log10(Math.max(...all)))],log:true,ylabel:"m/s²",xlabel:"周波数（Hz）",xu:"Hz",unit:"m/s²"});
+  if(r.ratio){const q=r.ratio.filter(v=>v>0);chart("ct",{s:[{x:r.f,v:r.ratio,c:"--ink",n:"2÷1"}],x:xr,y:[10**Math.min(-1,Math.floor(Math.log10(Math.min(...q)))),10**Math.max(1,Math.ceil(Math.log10(Math.max(...q))))],log:true,ref:1,ylabel:"倍（対数目盛）",xlabel:"周波数（Hz）",xu:"Hz",unit:"倍"});
+    chart("cc",{s:[{x:r.f,v:r.coh,c:"--ink",n:"コヒーレンス"}],x:xr,y:[0,1],ylabel:"",xlabel:"周波数（Hz）",xu:"Hz"})}
+  else{const m=r.amp[0]&&r.amp[1]?"もう少し長いデータが必要です":"2台つなぐと表示されます";chart("ct",{msg:m,ylabel:"倍"});chart("cc",{msg:m,ylabel:""})}
+  const R=ds.map(rms),esc=s=>{const d=document.createElement("span");d.textContent=s;return d.innerHTML};
+  $("sumNote").textContent=`${src}．ピークは${A}軸で，振幅の大きい順です．`;
+  $("tbl").innerHTML=`<tr><th>場所</th><th>RMS X</th><th>RMS Y</th><th>RMS Z</th><th>ピーク1</th><th>ピーク2</th><th>ピーク3</th></tr>`+r.amp.map((a,i)=>{if(!a)return"";
+    const pk=[];for(let k=1;k<a.length-1;k++)if(a[k]>a[k-1]&&a[k]>=a[k+1])pk.push(k);pk.sort((p,q)=>a[q]-a[p]);const pick=[];for(const k of pk){if(pick.every(j=>Math.abs(r.f[j]-r.f[k])>1))pick.push(k);if(pick.length===3)break}
+    return`<tr class="num"><td><i class="key k${i+1}"></i>${esc(lab[i])}</td>${R[i].map(v=>`<td>${fmt(v)} m/s²</td>`).join("")}${[0,1,2].map(j=>`<td>${pick[j]!=null?`${r.f[pick[j]].toFixed(1)} Hz（${fmt(a[pick[j]])}）`:"–"}</td>`).join("")}</tr>`}).join("")}
+const stop0=stopRec;stopRec=function(){view="rec";stop0()};
+const start0=startRec;startRec=function(){view="live";start0()};
+$("vsel").onchange=e=>{view=e.target.value==="rec"&&lastRec?"rec":"live";analyse(true)};
+for(const id of["axis","seg"])$(id).addEventListener("change",()=>analyse(true));
+
+let nA=0;function draw(){try{drawWave();
+  if(recording)$("clock").textContent=((performance.now()-recT0)/1000).toFixed(1)+" 秒";
+  if(++nA%8===0){if(!(view==="rec"&&!recording))analyse();
+    slots.forEach((s,i)=>{const d=s.bus&&!s.lost?tail(s.live,3):null,r=rms(d);[0,1,2].forEach(k=>$(`lv${i}${k}`).textContent=r?fmt(r[k]):"–");
+      $("rt"+i).textContent=d&&d.t.length>5?`読み取り ${pollRate(d).toFixed(0)} 回/秒，値の更新 約${updRate(d).toFixed(0)} 回/秒，通信エラー ${s.err} 回（RMS の単位は m/s²）`:"\u00a0"})}}
+  catch(e){console.error(e)}setTimeout(draw,125)}
+addEventListener("resize",()=>analyse(true));
+
+/* ---------- 入れ替え・設定 ---------- */
+$("swap").onclick=()=>{slots.reverse();slots.forEach((s,i)=>s.i=i);log("センサー1と2を入れ替えました（場所の名前はそのままです）．");refresh()};
+$("cfgItem").onchange=e=>$("cfgVal").value={baud:"230400",rate:"100",cut:"100",addr:"0x51"}[e.target.value];
+async function readCfg(s){const b=s.bus,ad=await b.read(s.addr,0x1A,1),c=await b.read(s.addr,0x63,3);return{addr:ad&&ad[0],cut:c&&c[0]+c[1]/100,rate:c&&c[2]}}
+const cfgText=(s,c)=>`通信速度 ${s.bus.baud} bps ／ アドレス ${hex(s.addr)} ／ 検出周期 ${c.rate??"読めません"} Hz ／ カットオフ ${c.cut??"読めません"} Hz`;
+$("cfgRead").onclick=async()=>{const s=slots[+$("cfgS").value];if(!s.bus||s.lost)return alert("そのセンサーは未接続です．");try{$("cfgNow").textContent=cfgText(s,await readCfg(s))}catch(e){log(e.message)}};
+$("cfgWrite").onclick=async()=>{const s=slots[+$("cfgS").value],item=$("cfgItem").value,val=Number($("cfgVal").value),b=s.bus;if(!b||s.lost)return alert("そのセンサーは未接続です．");
+  const ok={baud:val in BAUDS,rate:Number.isInteger(val)&&val>=1&&val<=200,cut:val>=0&&val<=200,addr:Number.isInteger(val)&&val>=0x50&&val<=0x53}[item];
+  if(!ok)return alert({baud:"4800, 9600, 19200, 38400, 57600, 115200, 230400 のどれかを入れてください．",rate:"1〜200 の整数を入れてください．",cut:"0〜200 の値を入れてください．",addr:"0x50〜0x53 を入れてください（このアプリが探す範囲です）．"}[item]);
+  if(b.sensors.length>1&&(item==="baud"||item==="addr"))return alert("1つの変換器に2台つないだまま変えると，通信できなくなることがあります．1台だけをつないで変更してください．");
+  if(!confirm(`センサー${s.i+1}（${names[s.i]}）の設定を変えて本体に保存します．\n${$("cfgItem").selectedOptions[0].text} → ${$("cfgVal").value}`))return;
+  busy=true;refresh();
+  try{let good=false;await b.exclusive(async()=>{await b._write(s.addr,0x69,0xB588);await sleep(50);
+      if(item==="baud"){await b._write(s.addr,4,BAUDS[val]);await sleep(150);await b.reopen(val)}
+      else if(item==="addr"){await b._write(s.addr,0x1A,val);await sleep(100)}
+      else if(item==="rate")await b._write(s.addr,0x65,val);
+      else{const h=Math.round(val*100);await b._write(s.addr,0x63,Math.floor(h/100));await sleep(50);await b._write(s.addr,0x64,h%100)}
+      const a=item==="addr"?val:s.addr;await sleep(50);await b._write(a,0,0);await sleep(250);s.addr=a;
+      for(let k=0;k<3&&!good;k++)good=!!await b._read(a,0x40,1)});
+    if(good){const c=await readCfg(s);$("cfgNow").textContent=cfgText(s,c);if(item==="rate"&&c.rate!==val||item==="cut"&&(c.cut==null||Math.abs(c.cut-val)>.006)){log("書き込みましたが，読み直した値が違います．この項目はセンサーが受け付けていない可能性があります．");alert("読み直した値が違います．センサーが受け付けていない可能性があります．")}else log(`センサー${s.i+1}の設定を変更し，応答を確認しました．`)}
+    else{log("設定後に応答がありません．");alert("設定後に応答がありません．センサーの電源を入れ直し，切断してからもう一度接続してください．")}}
+  catch(e){log("設定できませんでした: "+e.message)}finally{busy=false;refresh()}};
+
+/* ---------- デモ：Modbus に応答する模擬センサー ---------- */
+const Demo={T0:performance.now(),x:[],y:[],z:[],upTo(k){while(this.x.length<=k){const n=this.x.length,fs=200,f0=23,ze=.03,w=2*Math.PI*f0/fs,r=Math.exp(-ze*w),a1=2*r*Math.cos(w*Math.sqrt(1-ze*ze)),a2=-r*r;
+    const e=(Math.random()+Math.random()+Math.random()-1.5)*.012;this.x.push(e);const y=(this.y[n-1]||0)*a1+(this.y[n-2]||0)*a2+e*(1-a1-a2);this.y.push(y)}}};
+class DemoPort{constructor(i,baud){this.i=i;this.baud=baud;this.regs={0x1A:0x50,0x63:100,0x64:0,0x65:200}}
+  async open({baudRate}){this.cur=baudRate;const me=this;let ctl;this.readable=new ReadableStream({start(c){ctl=c}});this.writable=new WritableStream({write(q){me.answer(q,ctl)}})}
+  async close(){}
+  answer(q,ctl){const ad=q[0],reg=q[2]<<8|q[3],val=q[4]<<8|q[5];if(this.cur!==this.baud||ad!==this.regs[0x1A]||crc16(q,6)!==(q[6]|q[7]<<8))return;let o;
+    if(q[1]===3){o=new Uint8Array(5+2*val);o.set([ad,3,2*val]);for(let j=0;j<val;j++){const v=this.val(reg+j)&0xFFFF;o[3+2*j]=v>>8;o[4+2*j]=v&255}const c=crc16(o,o.length-2);o[o.length-2]=c&255;o[o.length-1]=c>>8}
+    else{o=q.slice();if(reg===4)this.baud=+Object.keys(BAUDS).find(b=>BAUDS[b]===val);else if(reg!==0x69&&reg!==0)this.regs[reg]=val}
+    setTimeout(()=>{try{ctl.enqueue(o)}catch(e){}},1+(8+o.length)*10000/this.cur)}
+  val(r){const k=Math.floor((performance.now()-Demo.T0)/5);Demo.upTo(k);const n=()=>(Math.random()-.5)*.002;if(this.k!==k){this.k=k;const s=(this.i?Demo.y:Demo.x)[k];this.a=[s*.3+n(),s*.2+n(),1+s+n()].map(g=>Math.round(g/16*32768))}
+    if(r>=0x34&&r<=0x36)return this.a[r-0x34];if(r===0x40)return 2500;return this.regs[r]??0}}
+$("demo").onclick=async()=>{if(!demo&&slots.some(s=>s.bus)&&!confirm("接続中のセンサーを切断して，デモに切り替えます．"))return;
+  busy=true;refresh();await dropSlot(0);await dropSlot(1);busy=false;view="live";lastRec=null;demo=!demo;refresh();if(demo){log("デモを始めました（模擬データ）．");await attachPort(0,new DemoPort(0,115200));await attachPort(1,new DemoPort(1,115200))}else{log("デモを終了しました．");analyse(true)}};
+
+if(!("serial"in navigator))$("nosupport").hidden=false;
+else navigator.serial.addEventListener("disconnect",e=>{for(const b of buses)if(b.port===e.target){b.dead=true;if(b.wake){const w=b.wake;b.wake=null;w()}}});
+refresh();analyse(true);draw();log("準備ができました．");
+</script>
+</body>
+</html>
