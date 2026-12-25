@@ -123,17 +123,20 @@ details ul,details ol{margin:8px 0;padding-left:22px}
 
 <section class="panel"><h2>まとめ</h2><div class="sub" id="sumNote"></div><div class="tw"><table id="tbl"></table></div></section>
 
-<section class="panel"><details><summary>センサーの設定（通信速度・アドレス・検出周期・カットオフ）</summary>
-  <p class="sub" style="margin-top:8px">設定はセンサー本体に保存されます．レジスタ番地は同シリーズ WTVB01-485 の説明書に基づきます．書き込んだあと読み直して確認します．</p>
+<section class="panel"><details><summary>センサーの設定（通信速度・アドレス）と診断</summary>
+  <p class="sub" style="margin-top:8px">設定はセンサー本体に保存されます．書き込む前に今の値を読み，想定どおりのときだけ書き込みます．検出周期とカットオフは，WTVB02 での番地が確認できていないため，ここでは扱いません（メーカーのソフトを使ってください）．</p>
   <div class="row">
     <label class="f">対象<select id="cfgS"><option value="0">センサー1</option><option value="1">センサー2</option></select></label>
     <button id="cfgRead">今の設定を読む</button><span id="cfgNow" class="num"></span>
   </div>
   <div class="row" style="margin-top:10px">
-    <label class="f">項目<select id="cfgItem"><option value="baud">通信速度（bps）</option><option value="rate">検出周期（Hz）</option><option value="cut">カットオフ周波数（Hz）</option><option value="addr">アドレス（例 0x51）</option></select></label>
+    <label class="f">項目<select id="cfgItem"><option value="baud">通信速度（bps）</option><option value="addr">アドレス（例 0x51）</option></select></label>
     <label class="f">新しい値<input id="cfgVal" value="230400" size="10"></label>
     <button id="cfgWrite">センサーに書き込む</button>
   </div>
+  <h2 style="margin-top:16px">センサー診断</h2>
+  <p class="sub">センサーの中の値を読むだけで，設定は変えません．約25秒かかります．どの番地に速い振動の値が入っているかを調べるためのCSVを保存します．</p>
+  <div class="row"><button id="diag">診断を始める</button><b id="diagMsg" aria-live="polite"></b></div>
 </details></section>
 
 <section class="panel"><details><summary>使い方と注意</summary>
@@ -157,7 +160,7 @@ details ul,details ol{margin:8px 0;padding-left:22px}
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
-const VER="v1.2（2026-12-25）";$("ver").textContent=VER;
+const VER="v1.3（2026-12-25）";$("ver").textContent=VER;
 const G=9.80665, BAUDS={4800:1,9600:2,19200:3,38400:4,57600:5,115200:6,230400:7};
 const SCAN_BAUD=[9600,115200,230400,57600,38400,19200,4800], SCAN_ADDR=[0x50,0x51,0x52,0x53];
 const hex=a=>"0x"+a.toString(16).toUpperCase().padStart(2,"0");
@@ -223,7 +226,7 @@ function refresh(){[0,1].forEach(i=>{const s=slots[i],e=$("st"+i),on=!!s.bus&&!s
   const any=slots.some(s=>s.bus&&!s.lost);
   $("rec").disabled=!recording&&(!any||busy);$("rec").textContent=recording?"記録停止":"記録開始";$("rec").className=recording?"rec":"primary";
   for(const id of["mode","rate","dur","title","memo","nm0","nm1"])$(id).disabled=recording;
-  $("swap").disabled=$("demo").disabled=recording||busy;$("cfgRead").disabled=$("cfgWrite").disabled=recording||busy||!any;
+  $("swap").disabled=$("demo").disabled=recording||busy;$("diag").disabled=$("cfgRead").disabled=$("cfgWrite").disabled=recording||busy||!any;
   $("demo").textContent=demo?"デモを終了":"デモで試す";$("demobanner").hidden=!demo;
   const has=!!lastRec&&!recording;if(!has)view="live";$("vsel").value=view;$("vsel").options[1].disabled=!has;$("csvRaw").disabled=$("csvSync").disabled=$("csvSpec").disabled=$("csvCond").disabled=!has}
 
@@ -269,15 +272,13 @@ function startRec(){for(const s of slots){s.rec=s.bus&&!s.lost?new Store():null;
 function stopRec(){if(!recording)return;recording=false;recEnd=performance.now();const d=new Date(performance.timeOrigin+recT0);
   lastRec={t0:recT0,t1:recEnd,demo,limit:recDur,mode:$("mode").selectedOptions[0].text,cap:$("rate").selectedOptions[0].text,memo:$("memo").value.trim(),title:$("title").value.trim()||"測定",
     stamp:`${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`,
-    s:slots.map((s,i)=>s.rec&&s.rec.t.length>1?{i,name:names[i],addr:s.addr,baud:s.recBaud,shared:s.recShared,cfg:s.recCfg,lost:s.lost,d:s.rec,err:s.recErr}:null)};
+    s:slots.map((s,i)=>s.rec&&s.rec.t.length>1?{i,name:names[i],addr:s.addr,baud:s.recBaud,shared:s.recShared,lost:s.lost,d:s.rec,err:s.recErr}:null)};
   const info=lastRec.s.map((s,i)=>s?`${s.name} ${s.d.t.length}行（${pollRate(s.d).toFixed(0)}回/秒，通信エラー${s.err}回）`:`センサー${i+1} データなし`).join(" ／ ");
   log("記録終了: "+info);$("recinfo").textContent="直前の記録: "+info;refresh();
   if(lastRec.s.some(Boolean))saveRaw().then(saveCond);else{lastRec=null;refresh()}analyse(true)}
-/* 記録の直前にセンサー本体の設定を読み，測定条件として残す */
+
 $("rec").onclick=async()=>{if(recording)return stopRec();if(busy)return;busy=true;refresh();
-  await Promise.all(slots.map(async s=>{s.recCfg=null;if(!s.bus||s.lost)return;s.recBaud=s.bus.baud;s.recShared=s.bus.sensors.length>1;
-    for(let k=0;k<2;k++)try{const c=await readCfg(s);s.recCfg=s.recCfg||{};if(c.rate!=null)s.recCfg.rate=c.rate;if(c.cut!=null)s.recCfg.cut=c.cut;if(c.rate!=null)break}catch(e){break}
-    if(!s.recCfg||s.recCfg.rate==null)log(`センサー${s.i+1}: 本体の設定を読めませんでした．測定条件CSVには「読めず」と記録します．`)}));
+  await Promise.all(slots.map(async s=>{if(!s.bus||s.lost)return;s.recBaud=s.bus.baud;s.recShared=s.bus.sensors.length>1;}));
   busy=false;startRec()};
 addEventListener("beforeunload",e=>{if(recording){e.preventDefault();e.returnValue=""}});
 
@@ -299,13 +300,13 @@ function condLines(){const R=lastRec,L=[["項目","センサー1","センサー2
   all("開始日時",iso(performance.timeOrigin+R.t0));all("終了日時",iso(performance.timeOrigin+R.t1));all("記録時間（秒）",((R.t1-R.t0)/1000).toFixed(3));
   all("測定時間の設定（秒）",R.limit>0?R.limit:"手動停止");all("読み取る項目",R.mode);all("読み取り回数の上限",R.cap);
   each("取り付け場所",s=>s.name);each("アドレス",s=>hex(s.addr));each("通信速度（bps）",s=>s.baud);each("変換器の使い方",s=>s.shared?"1つに2台":"1台に1つ");
-  each("本体設定：検出周期（Hz）",s=>s.cfg?.rate??"読めず");each("本体設定：カットオフ（Hz）",s=>s.cfg?.cut??"読めず");
+  all("本体設定：検出周期・カットオフ","未取得（WTVB02での番地を確認できていないため）");
   each("記録行数",s=>s.d.t.length);each("読み取り回数（回/秒）",s=>pollRate(s.d).toFixed(1));each("値の更新（約 回/秒）",s=>updRate(s.d).toFixed(1));
   each("読み取り間隔の最大（ms）",s=>{let m=0;for(let k=1;k<s.d.t.length;k++)m=Math.max(m,s.d.t[k]-s.d.t[k-1]);return m.toFixed(1)});
   each("通信エラー（回）",s=>s.err);each("途中で切断",s=>s.lost?"あり":"なし");
   for(const[a,n]of["X","Y","Z"].entries()){each(`${n}軸の平均（g）`,s=>{let m=0;for(const v of s.d.v)m+=v[a];return(m/s.d.v.length*16/32768).toFixed(5)});each(`${n}軸の揺れ RMS（m/s²）`,s=>rms(s.d)[a].toFixed(5))}
   const f=spectra(R.s.map(s=>s&&s.d),0);all("周波数解析：細かさの設定",$("seg").selectedOptions[0].text);
-  all("周波数解析：窓",f?"ハン窓，50%重ね":"記録が短く計算できず");
+  all("周波数解析：窓",f?"ハン窓，50%重ね":noSpec(R.s.map(s=>s&&s.d)));
   if(f){all("周波数解析：刻み（Hz）",(f.fs/f.N).toFixed(4));all("周波数解析：1区間の点数",f.N);all("周波数解析：平均回数",f.M);all("周波数解析：上限の目安（Hz）",f.lim.toFixed(1));all("比とコヒーレンス",f.ratio?"計算あり":f.amp[0]&&f.amp[1]?"なし（記録が短い）":"なし（1台のみ）")}
   all("アプリの版",VER);all("ブラウザ",navigator.userAgent);
   return L.map(r=>r.map(v=>q(String(v))).join(","))}
@@ -343,6 +344,8 @@ function spectra(ds,ax){const r=resample(ds);if(!r)return null;let N=Math.pow(2,
   for(let k=2;k<=H;k++){const fr=k*r.fs/N;if(fr>r.lim)break;f.push(fr);for(let i=0;i<2;i++)if(amp[i])amp[i].push(2/sw*Math.sqrt(P[i][k]/M));
     if(ok){const c2=cr[k]**2+ci[k]**2;ratio.push(P[0][k]?Math.sqrt(c2)/P[0][k]:NaN);coh.push(P[0][k]*P[1][k]?c2/(P[0][k]*P[1][k]):0)}}
   return f.length>4?{f,amp,ratio,coh,M,fs:r.fs,N,lim:r.lim,sec:r.n/r.fs}:null}
+const slow=d=>d&&pollRate(d)>0&&updRate(d)<Math.min(20,pollRate(d)*.4);
+const noSpec=ds=>ds.some(slow)?"計算できず（値がほとんど更新されていない）":"計算できず（記録が短い）";
 function tail(d,sec){const n=d.t.length;if(!n)return null;const t=d.t[n-1]-sec*1000;let k=n-1;while(k>0&&d.t[k-1]>=t)k--;return{t:d.t.slice(k),v:d.v.slice(k)}}
 function rms(d){if(!d||d.t.length<2)return null;return[0,1,2].map(a=>{let m=0,s=0;for(const v of d.v)m+=v[a];m/=d.v.length;for(const v of d.v)s+=(v[a]-m)**2;return Math.sqrt(s/d.v.length)*16/32768*G})}
 
@@ -383,7 +386,7 @@ function drawWave(){const sp=+$("span").value,ax=+$("axis").value,now=performanc
 function analyse(force){const useRec=!recording&&lastRec&&view==="rec";const ds=useRec?lastRec.s.map(s=>s&&s.d):slots.map(s=>recording?s.rec:s.bus&&!s.lost?tail(s.live,30):null);
   const lab=useRec?lastRec.s.map((s,i)=>s?s.name:names[i]):names,ax=+$("axis").value,A="XYZ"[ax];
   const r=spectra(ds,ax),src=useRec?`記録「${lastRec.title}」全体`:recording?"記録中のデータ":"直近30秒";
-  if(!r){for(const[id,l]of[["cs","m/s²"],["ct","倍"],["cc",""]])chart(id,{msg:"データを待っています",ylabel:l});$("tbl").innerHTML="";$("sumNote").textContent="接続すると表示されます．";return}
+  if(!r){for(const[id,l]of[["cs","m/s²"],["ct","倍"],["cc",""]])chart(id,{msg:ds.some(d=>d&&d.t.length>60&&slow(d))?"値がほとんど更新されないため計算できません":"データを待っています",ylabel:l});$("tbl").innerHTML="";$("sumNote").textContent="接続すると表示されます．";return}
   $("specNote").textContent=`${A}軸の加速度振幅（m/s²，対数目盛）．${src}（${r.sec.toFixed(0)}秒，${r.M}回平均，${(r.fs/r.N).toFixed(2)} Hz刻み，表示の上限 ${r.lim.toFixed(0)} Hz）`;
   const all=r.amp.filter(Boolean).flat().filter(v=>v>0),xr=[0,r.f[r.f.length-1]];
   chart("cs",{s:r.amp.map((a,i)=>a&&{x:r.f,v:a,c:i?"--s2":"--s1",n:lab[i]}).filter(Boolean),x:xr,y:[10**Math.floor(Math.log10(Math.min(...all))),10**Math.ceil(Math.log10(Math.max(...all)))],log:true,ylabel:"m/s²",xlabel:"周波数（Hz）",xu:"Hz",unit:"m/s²"});
@@ -404,42 +407,55 @@ let nA=0;function draw(){try{drawWave();
   if(recording)$("clock").textContent=((performance.now()-recT0)/1000).toFixed(1)+" 秒";
   if(++nA%8===0){if(!(view==="rec"&&!recording))analyse();
     slots.forEach((s,i)=>{const d=s.bus&&!s.lost?tail(s.live,3):null,r=rms(d);[0,1,2].forEach(k=>$(`lv${i}${k}`).textContent=r?fmt(r[k]):"–");
-      $("rt"+i).textContent=d&&d.t.length>5?`読み取り ${pollRate(d).toFixed(0)} 回/秒，値の更新 約${updRate(d).toFixed(0)} 回/秒，通信エラー ${s.err} 回（RMS の単位は m/s²）`:"\u00a0"})}}
+      $("rt"+i).textContent=d&&d.t.length>5?`読み取り ${pollRate(d).toFixed(0)} 回/秒，値の更新 約${updRate(d).toFixed(0)} 回/秒，通信エラー ${s.err} 回（RMS の単位は m/s²）${slow(d)?"　⚠ 値がほとんど変わっていません．振動を与えても変わらなければ，この値では振動を測れません":""}`:"\u00a0"})}}
   catch(e){console.error(e)}setTimeout(draw,125)}
 addEventListener("resize",()=>analyse(true));
 
 /* ---------- 入れ替え・設定 ---------- */
 $("swap").onclick=()=>{slots.reverse();slots.forEach((s,i)=>s.i=i);log("センサー1と2を入れ替えました（場所の名前はそのままです）．");refresh()};
-$("cfgItem").onchange=e=>$("cfgVal").value={baud:"230400",rate:"100",cut:"100",addr:"0x51"}[e.target.value];
-async function readCfg(s){const b=s.bus,ad=await b.read(s.addr,0x1A,1),c=await b.read(s.addr,0x63,3);return{addr:ad&&ad[0],cut:c&&c[0]+c[1]/100,rate:c&&c[2]}}
-const cfgText=(s,c)=>`通信速度 ${s.bus.baud} bps ／ アドレス ${hex(s.addr)} ／ 検出周期 ${c.rate??"読めません"} Hz ／ カットオフ ${c.cut??"読めません"} Hz`;
+$("cfgItem").onchange=e=>$("cfgVal").value={baud:"230400",addr:"0x51"}[e.target.value];
+async function readCfg(s){const b=s.bus,ad=await b.read(s.addr,0x1A,1),c=await b.read(s.addr,4,1);return{addr:ad&&ad[0],baud:c&&c[0]}}
+const cfgText=(s,c)=>`通信速度 ${s.bus.baud} bps（本体の値 ${c.baud??"読めず"}）／ アドレス ${hex(s.addr)}（本体の値 ${c.addr==null?"読めず":hex(c.addr)}）`;
 $("cfgRead").onclick=async()=>{const s=slots[+$("cfgS").value];if(!s.bus||s.lost)return alert("そのセンサーは未接続です．");try{$("cfgNow").textContent=cfgText(s,await readCfg(s))}catch(e){log(e.message)}};
 $("cfgWrite").onclick=async()=>{const s=slots[+$("cfgS").value],item=$("cfgItem").value,val=Number($("cfgVal").value),b=s.bus;if(!b||s.lost)return alert("そのセンサーは未接続です．");
-  const ok={baud:val in BAUDS,rate:Number.isInteger(val)&&val>=1&&val<=200,cut:val>=0&&val<=200,addr:Number.isInteger(val)&&val>=0x50&&val<=0x53}[item];
-  if(!ok)return alert({baud:"4800, 9600, 19200, 38400, 57600, 115200, 230400 のどれかを入れてください．",rate:"1〜200 の整数を入れてください．",cut:"0〜200 の値を入れてください．",addr:"0x50〜0x53 を入れてください（このアプリが探す範囲です）．"}[item]);
+  const ok={baud:val in BAUDS,addr:Number.isInteger(val)&&val>=0x50&&val<=0x53}[item];
+  if(!ok)return alert({baud:"4800, 9600, 19200, 38400, 57600, 115200, 230400 のどれかを入れてください．",addr:"0x50〜0x53 を入れてください（このアプリが探す範囲です）．"}[item]);
   if(b.sensors.length>1&&(item==="baud"||item==="addr"))return alert("1つの変換器に2台つないだまま変えると，通信できなくなることがあります．1台だけをつないで変更してください．");
   if(!confirm(`センサー${s.i+1}（${names[s.i]}）の設定を変えて本体に保存します．\n${$("cfgItem").selectedOptions[0].text} → ${$("cfgVal").value}`))return;
   busy=true;refresh();
-  try{let good=false;await b.exclusive(async()=>{await b._write(s.addr,0x69,0xB588);await sleep(50);
+  try{let good=false;const now=await readCfg(s);
+    if(item==="baud"?now.baud!==BAUDS[b.baud]:now.addr!==s.addr){log("本体の値が想定と違うため，書き込みを中止しました．");alert("本体から読んだ値が想定と違うため，安全のため書き込みを中止しました．\nメーカーのソフトで変更してください．");return}
+    await b.exclusive(async()=>{await b._write(s.addr,0x69,0xB588);await sleep(50);
       if(item==="baud"){await b._write(s.addr,4,BAUDS[val]);await sleep(150);await b.reopen(val)}
-      else if(item==="addr"){await b._write(s.addr,0x1A,val);await sleep(100)}
-      else if(item==="rate")await b._write(s.addr,0x65,val);
-      else{const h=Math.round(val*100);await b._write(s.addr,0x63,Math.floor(h/100));await sleep(50);await b._write(s.addr,0x64,h%100)}
+      else{await b._write(s.addr,0x1A,val);await sleep(100)}
       const a=item==="addr"?val:s.addr;await sleep(50);await b._write(a,0,0);await sleep(250);s.addr=a;
       for(let k=0;k<3&&!good;k++)good=!!await b._read(a,0x40,1)});
-    if(good){const c=await readCfg(s);$("cfgNow").textContent=cfgText(s,c);if(item==="rate"&&c.rate!==val||item==="cut"&&(c.cut==null||Math.abs(c.cut-val)>.006)){log("書き込みましたが，読み直した値が違います．この項目はセンサーが受け付けていない可能性があります．");alert("読み直した値が違います．センサーが受け付けていない可能性があります．")}else log(`センサー${s.i+1}の設定を変更し，応答を確認しました．`)}
+    if(good){const c=await readCfg(s);$("cfgNow").textContent=cfgText(s,c);log(`センサー${s.i+1}の設定を変更し，応答を確認しました．`)}
     else{log("設定後に応答がありません．");alert("設定後に応答がありません．センサーの電源を入れ直し，切断してからもう一度接続してください．")}}
   catch(e){log("設定できませんでした: "+e.message)}finally{busy=false;refresh()}};
+
+/* ---------- 診断：レジスタを読むだけ ---------- */
+$("diag").onclick=async()=>{const S=slots.filter(s=>s.bus&&!s.lost);if(!S.length)return alert("センサーを接続してください．");
+  if(!confirm("診断を始めます（約25秒，読み取りのみ）．\n最初の5秒は触らず，そのあとは画面の指示でセンサーを軽く叩き続けてください．"))return;
+  busy=true;refresh();const T=performance.now(),out=[],steps=[["静止",5,0,"触らないでください"],["叩く_全番地",10,0,"両方のセンサーを軽く叩き続けてください"],["叩く_高速",8,1,"そのまま叩き続けてください"]];
+  try{for(const[name,sec,fast,msg]of steps){const end=performance.now()+sec*1000;log("診断: "+name);
+      await Promise.all([...new Set(S.map(s=>s.bus))].map(async b=>{while(performance.now()<end)for(const s of b.sensors.slice()){const R=Array(128).fill("");let t=0;
+        for(let g=fast?0x34:0;g<(fast?0x4A:128);g+=fast?22:16){const n=fast?22:16;t=performance.now();const v=await b.read(s.addr,g,n);if(v)v.forEach((x,k)=>R[g+k]=x)}
+        $("diagMsg").textContent=`${msg}（残り ${Math.max(0,Math.ceil((end-performance.now())/1000))} 秒）`;out.push([((t-T)/1000).toFixed(4),s.i+1,name,s.bus.baud,...R])}}))}
+    out.sort((a,b)=>a[0]-b[0]);const d=new Date();
+    save(`${demo?"DEMO_":""}診断_${d.getFullYear()}${pad(d.getMonth()+1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.csv`,[["elapsed_s","sensor","step","baud",...Array.from({length:128},(_,k)=>"R"+k.toString(16).toUpperCase().padStart(2,"0"))].join(","),...out.map(r=>r.join(","))]);
+    $("diagMsg").textContent="終わりました．診断CSVを保存しました．"}
+  catch(e){log("診断を中止しました: "+e.message);$("diagMsg").textContent="中止しました: "+e.message}finally{busy=false;refresh()}};
 
 /* ---------- デモ：Modbus に応答する模擬センサー ---------- */
 const Demo={T0:performance.now(),x:[],y:[],z:[],upTo(k){while(this.x.length<=k){const n=this.x.length,fs=200,f0=23,ze=.03,w=2*Math.PI*f0/fs,r=Math.exp(-ze*w),a1=2*r*Math.cos(w*Math.sqrt(1-ze*ze)),a2=-r*r;
     const e=(Math.random()+Math.random()+Math.random()-1.5)*.012;this.x.push(e);const y=(this.y[n-1]||0)*a1+(this.y[n-2]||0)*a2+e*(1-a1-a2);this.y.push(y)}}};
-class DemoPort{constructor(i,baud){this.i=i;this.baud=baud;this.regs={0x1A:0x50,0x63:100,0x64:0,0x65:200}}
+class DemoPort{constructor(i,baud){this.i=i;this.baud=baud;this.regs={4:BAUDS[baud],0x1A:0x50}}
   async open({baudRate}){this.cur=baudRate;const me=this;let ctl;this.readable=new ReadableStream({start(c){ctl=c}});this.writable=new WritableStream({write(q){me.answer(q,ctl)}})}
   async close(){}
   answer(q,ctl){const ad=q[0],reg=q[2]<<8|q[3],val=q[4]<<8|q[5];if(this.cur!==this.baud||ad!==this.regs[0x1A]||crc16(q,6)!==(q[6]|q[7]<<8))return;let o;
     if(q[1]===3){o=new Uint8Array(5+2*val);o.set([ad,3,2*val]);for(let j=0;j<val;j++){const v=this.val(reg+j)&0xFFFF;o[3+2*j]=v>>8;o[4+2*j]=v&255}const c=crc16(o,o.length-2);o[o.length-2]=c&255;o[o.length-1]=c>>8}
-    else{o=q.slice();if(reg===4)this.baud=+Object.keys(BAUDS).find(b=>BAUDS[b]===val);else if(reg!==0x69&&reg!==0)this.regs[reg]=val}
+    else{o=q.slice();if(reg===4){this.regs[4]=val;this.baud=+Object.keys(BAUDS).find(b=>BAUDS[b]===val)}else if(reg!==0x69&&reg!==0)this.regs[reg]=val}
     setTimeout(()=>{try{ctl.enqueue(o)}catch(e){}},1+(8+o.length)*10000/this.cur)}
   val(r){const k=Math.floor((performance.now()-Demo.T0)/5);Demo.upTo(k);const n=()=>(Math.random()-.5)*.002;if(this.k!==k){this.k=k;const s=(this.i?Demo.y:Demo.x)[k];this.a=[s*.3+n(),s*.2+n(),1+s+n()].map(g=>Math.round(g/16*32768))}
     if(r>=0x34&&r<=0x36)return this.a[r-0x34];if(r===0x40)return 2500;return this.regs[r]??0}}
