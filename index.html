@@ -110,7 +110,7 @@ details ul,details ol{margin:8px 0;padding-left:22px}
 <section class="panel"><h2>まとめ</h2><div class="sub" id="sumNote"></div><div class="tw"><table id="tbl"></table></div></section>
 
 <section class="panel"><h2>生波形とスペクトル</h2>
-  <p class="sub">センサーに波形をためて，1024点（X・Y・Z）をまとめて読みます．連続した記録ではありません．記録中は使えません．命令はメーカーの説明書（V260406）によります．<b>実機での動作はまだ確認していません</b>．</p>
+  <p class="sub">センサーに波形をためて，1024点（X・Y・Z）をまとめて読みます．連続した記録ではありません．記録中は使えません．命令はメーカーの説明書（V260406）によります．初めて使うときに読めなければ，読み方を自動で調べます（1分ほど）．</p>
   <div class="row" style="margin-bottom:10px">
     <label class="f">サンプリング（測れる周波数）<select id="fsSel"></select></label>
     <button id="fsWrite">接続中のセンサーに書き込む</button>
@@ -170,7 +170,7 @@ details ul,details ol{margin:8px 0;padding-left:22px}
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
-const VER="v1.5（2026-12-25）";$("ver").textContent=VER;
+const VER="v1.6（2026-12-25）";$("ver").textContent=VER;
 const G=9.80665, BAUDS={4800:1,9600:2,19200:3,38400:4,57600:5,115200:6,230400:7};
 const SCAN_BAUD=[9600,115200,230400,57600,38400,19200,4800], SCAN_ADDR=[0x50,0x51,0x52,0x53];
 const hex=a=>"0x"+a.toString(16).toUpperCase().padStart(2,"0");
@@ -201,7 +201,7 @@ class Bus{ /* 1つのCOMポート．上に1台または2台のセンサー */
   constructor(port){this.port=port;this.baud=0;this.buf=[];this.need=0;this.wake=null;this.lock=Promise.resolve();this.sensors=[];this.run=false;this.dead=false}
   async open(baud){await this.port.open({baudRate:baud,dataBits:8,parity:"none",stopBits:1,bufferSize:16384});this.baud=baud;this.buf=[];
     this.reader=this.port.readable.getReader();this.writer=this.port.writable.getWriter();this.pump=this._pump()}
-  async _pump(){try{for(;;){const{value,done}=await this.reader.read();if(done)break;for(const b of value)this.buf.push(b);if(this.tap)for(const b of value)this.tap.push([performance.now(),b]);if(this.wake&&this.buf.length>=this.need){const w=this.wake;this.wake=null;w()}}}
+  async _pump(){try{for(;;){const{value,done}=await this.reader.read();if(done)break;for(const b of value)this.buf.push(b);if(this.tap)for(const b of value)this.tap.push([performance.now(),b,"受信"]);if(this.wake&&this.buf.length>=this.need){const w=this.wake;this.wake=null;w()}}}
     catch(e){this.dead=true;if(this.wake){const w=this.wake;this.wake=null;w()}}}
   async close(){try{await this.reader.cancel()}catch(e){}try{await this.pump}catch(e){}try{this.reader.releaseLock()}catch(e){}
     try{this.writer.releaseLock()}catch(e){}try{await this.port.close()}catch(e){}}
@@ -213,17 +213,23 @@ class Bus{ /* 1つのCOMポート．上に1台または2台のセンサー */
   timeout(n){return Math.max(60,Math.ceil((8+n)*10000/this.baud)+50)}
   async _read(addr,reg,cnt){const n=5+2*cnt;return parse(await this._tx(frame(addr,3,reg,cnt),n,this.timeout(n)),addr,cnt)}
   read(addr,reg,cnt){return this.exclusive(()=>this._read(addr,reg,cnt))}
-  /* 生波形：0x2C を1ワード読むと，途中経過（7バイト）に続いて 6149 バイトが届く */
-  async _wave(addr,fs,onPct,stop){const N=6149,b=this.buf;b.length=0;this.tap=[];const T0=performance.now();let end=performance.now()+N*10000/this.baud+1024000/fs+9000,ok=null,last=performance.now(),len=0;
-    await this.writer.write(frame(addr,3,0x2C,1));
-    while(performance.now()<end&&!stop()){await sleep(20);if(this.dead)throw new Error("USBの接続が切れました");if(b.length!==len){len=b.length;last=performance.now()}
+  /* 生波形：0x2C を読むと，途中経過（7バイト）が返り，そのあと 6149 バイトの本体が届く．
+     届かないときは，方法 m に従って命令を送り直す（どれも読み取りだけ） */
+  async _wave(addr,fs,m,onPct,stop){const N=6149,b=this.buf,req=frame(addr,3,0x2C,m.cnt),fill=1024000/fs,tx=N*10000/this.baud;
+    await sleep(m.pre);b.length=0;const tap=this.tap=this.tap||[];let n=0,last=0,ok=null,prog=false,len=0;
+    const send=async()=>{n++;prog=false;const t=performance.now();for(const x of req)tap.push([t,x,"送信"]);await this.writer.write(req);last=performance.now()};
+    await send();const end=last+m.tries*(fill+m.gap+700)+2*tx+4000;
+    while(performance.now()<end&&!stop()){await sleep(10);if(this.dead)throw new Error("USBの接続が切れました");if(b.length!==len)last=performance.now();
       for(;;){if(b.length<7)break;if(b[0]!==addr||b[1]!==3){b.shift();continue}
-        if(b[2]===1){if(crc16(b,5)===(b[5]|b[6]<<8)){onPct(Math.min(80,(b[3]<<8|b[4])*80/6154));b.splice(0,7)}else b.shift();continue}break}
-      len=b.length;if(b.length>=7)onPct(Math.min(100,80+b.length*20/N));
-      if(b.length>=N){if(crc16(b,N-2)===(b[N-2]|b[N-1]<<8))ok=b.slice(3,N-2);break}
-      if(performance.now()-last>1024000/fs+9000)break}
-    if(!ok){let n=-1,q=performance.now()+12000;while(n!==b.length&&performance.now()<q){n=b.length;await sleep(500)}}
-    b.length=0;const tp=this.tap;this.tap=null;if(!ok){if(!stop())this.failed={T0,tp};return null}
+        if(b[2]===1){if(crc16(b,5)===(b[5]|b[6]<<8)){prog=true;onPct(Math.min(80,(b[3]<<8|b[4])*80/6154));b.splice(0,7)}else b.shift();continue}
+        if(b[2]>1&&b.length>=5+b[2]&&crc16(b,3+b[2])===(b[3+b[2]]|b[4+b[2]]<<8)){prog=true;b.splice(0,5+b[2]);continue}break}
+      len=b.length;if(len>=7)onPct(Math.min(100,80+len*20/N));
+      if(len>=N&&crc16(b,N-2)===(b[N-2]|b[N-1]<<8)){ok=b.slice(3,N-2);break}
+      if(len>=N+1&&crc16(b,N-1)===(b[N-1]|b[N]<<8)){ok=b.slice(4,N-1);break}
+      const idle=performance.now()-last;if(len<200&&idle>(prog||m.blind?m.gap:fill+600)){if(n<m.tries){b.length=0;len=0;await send()}else if(idle>Math.max(1500,m.gap))break}
+      if(len>=200&&idle>2000)break}
+    if(!ok){let k=-1,q=performance.now()+12000;while(k!==b.length&&performance.now()<q){k=b.length;await sleep(500)}}
+    b.length=0;if(!ok)return null;
     const o=[0,1,2].map(()=>new Float64Array(1024));for(let k=0;k<1024;k++)for(let a=0;a<3;a++){const j=6*k+2*a;o[a][k]=((ok[j]<<8|ok[j+1])<<16>>16)/2048}return o}
   async _write(addr,reg,val){await this._tx(frame(addr,6,reg,val),8,this.timeout(8))}
 }
@@ -415,6 +421,18 @@ addEventListener("resize",()=>{analyse(true);drawSpec()});
 matchMedia("(prefers-color-scheme:dark)").addEventListener("change",()=>drawSpec());
 
 /* ---------- 生波形とスペクトル ---------- */
+/* cnt=読むワード数, pre=命令前の休み, gap=途中経過のあと送り直すまで, tries=命令の回数, blind=応答を待たずに送り直す（ms） */
+const WM=[{nm:"A 1回の命令で待ち，届かなければ1.5秒後に再送",cnt:1,pre:500,gap:1500,tries:3},{nm:"B 途中経過の直後に再送",cnt:1,pre:500,gap:15,tries:8},
+  {nm:"C 途中経過の0.3秒後に再送",cnt:1,pre:500,gap:300,tries:6},{nm:"D 0.1秒ごとに再送",cnt:1,pre:500,gap:100,tries:15,blind:1},
+  {nm:"E 3ワードずつ読む",cnt:3,pre:500,gap:300,tries:4},{nm:"F 120ワードずつ読む",cnt:120,pre:500,gap:300,tries:4},{nm:"G 1回の命令で20秒待つ",cnt:1,pre:1000,gap:20000,tries:1}];
+/* 前に成功した方法で読む．だめなら全部の方法を順に試し，成功した方法を覚える */
+async function getWave(s,R,pct,stop){const b=s.bus,log2=[];
+  const run=async(m,tag)=>{const T0=performance.now();b.tap=[];let d=null;try{d=await b._wave(s.addr,R.fs,m,p=>pct(tag+p.toFixed(0)+"%"),stop)}finally{log2.push({m,T0,ok:!!d,tp:b.tap||[]});b.tap=null}return d};
+  let d=await run(WM[s.wm??0],"");if(d||stop())return d;
+  if(s.wm==null)for(let k=1;k<WM.length&&!d&&!stop();k++){pct(`読み方を調べています ${k}/${WM.length-1}　`);
+    const T0=performance.now();b.tap=[];const al=await b._read(s.addr,0x29,3);log2.push({m:{nm:"（確認）0x29を読む"},T0,ok:!!al,tp:b.tap});b.tap=null;
+    d=await run(WM[k],`読み方を調べています ${k}/${WM.length-1}　`);if(d){s.wm=k;log(`${R.name}: 方法「${WM[k].nm}」で波形を読めました．`)}}
+  if(!stop())saveTry(s,R,log2);return d}
 let wave=null,wStop=false;
 function fft(re,im){const n=re.length;for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){[re[i],re[j]]=[re[j],re[i]];[im[i],im[j]]=[im[j],im[i]]}}
   for(let L=2;L<=n;L<<=1){const h=L>>1,w=-2*Math.PI/L;for(let k=0;k<h;k++){const c=Math.cos(w*k),s=Math.sin(w*k);for(let i=k;i<n;i+=L){const j=i+h,x=re[j]*c-im[j]*s,y=re[j]*s+im[j]*c;re[j]=re[i]-x;im[j]=im[i]-y;re[i]+=x;im[i]+=y}}}}
@@ -432,19 +450,21 @@ $("wGo").onclick=async()=>{const S=slots.filter(s=>s.bus&&!s.lost&&s.set.fs!=nul
   const show=()=>{if(!wStop)$("wMsg").textContent=S.map(s=>`${names[s.i]} ${pct[s.i]||""}`).join("　")};
   try{await Promise.all(S.map(async s=>{const R=W.s[s.i]={i:s.i,name:names[s.i],addr:s.addr,baud:s.bus.baud,set:{...s.set},fs:FS[s.set.fs],caps:[],fail:0};
       for(let k=0;k<n&&!wStop;k++){pct[s.i]=`${k+1}/${n}回目 0%`;show();let at;
-        const d=await s.bus.exclusive(()=>{at=Date.now();return s.bus._wave(s.addr,R.fs,p=>{pct[s.i]=`${k+1}/${n}回目 ${p.toFixed(0)}%`;show()},()=>wStop)});
-        if(d)R.caps.push({at,d});else if(!wStop){saveFail(s,R);if(++R.fail>=2)break}}
+        const d=await s.bus.exclusive(()=>{at=Date.now();return getWave(s,R,p=>{pct[s.i]=`${k+1}/${n}回目 ${p}`;show()},()=>wStop)});
+        if(d)R.caps.push({at,d});else if(!wStop){R.fail++;break}}
       pct[s.i]=`${R.caps.length}回 取得`+(R.fail?`（失敗 ${R.fail}回）`:"");show()}))}
   catch(e){log("波形を取得できませんでした: "+e.message)}
   finally{busy=false;$("wStop").hidden=true;
     W.s=W.s.map(r=>r&&r.caps.length?r:null);for(const r of W.s)if(r)r.sp=[0,1,2].map(a=>spectrum(r.caps,a,r.fs));
     if(W.s.some(Boolean)){wave=W;$("wMsg").textContent=W.s.filter(Boolean).map(r=>`${r.name} ${r.caps.length}回 取得`+(r.fail?`（失敗 ${r.fail}回）`:"")).join("　");log("波形: "+$("wMsg").textContent)}
-    else{$("wMsg").textContent=wStop?"中止しました":"波形を取得できませんでした．保存された「受信記録」のCSVで原因を調べられます";log($("wMsg").textContent)}
+    else{$("wMsg").textContent=wStop?"中止しました":"波形を取得できませんでした．「波形_送受信記録」のCSVを保存しました";log($("wMsg").textContent)}
     refresh();drawSpec();if(wave===W)await saveWave()}};
-/* 失敗したときは，受け取った中身をそのまま残す（原因を調べるため） */
-function saveFail(s,R){const F=s.bus.failed;s.bus.failed=null;if(!F)return;const d=new Date(),L=["# "+VER,`# センサー${s.i+1} ${hex(s.addr)} ${s.bus.baud} bps サンプリング設定 ${s.set.fs}（${R.fs} Hz） 受信 ${F.tp.length} バイト`,"received_ms,byte_no,value_hex"];
-  F.tp.forEach(([t,b],k)=>L.push(`${(t-F.T0).toFixed(1)},${k},${b.toString(16).toUpperCase().padStart(2,"0")}`));
-  log(`${R.name}: 波形を読めませんでした（受信 ${F.tp.length} バイト）．受信記録を保存します．`);save(`${demo?"DEMO_":""}波形_受信記録_センサー${s.i+1}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.csv`,L)}
+/* 読み方を試したときは，送受信の中身をすべて残す（原因を調べるため） */
+function saveTry(s,R,T){const d=new Date(),L=["# "+VER,`# センサー${s.i+1} ${hex(s.addr)} ${s.bus.baud} bps サンプリング設定 ${s.set.fs}（${R.fs} Hz）`,"method,result,ms,direction,count,hex"],x=v=>v.toString(16).toUpperCase().padStart(2,"0");
+  for(const t of T){const g=[];for(const[at,v,dir]of t.tp){const e=g.at(-1);if(e&&e.dir===dir&&at-e.end<8&&e.v.length<256){e.v.push(v);e.end=at}else g.push({at,end:at,dir,v:[v]})}
+    if(!g.length)L.push([t.m.nm,t.ok?"成功":"失敗","","応答なし",0,""].join(","));for(const e of g)L.push([t.m.nm,t.ok?"成功":"失敗",(e.at-t.T0).toFixed(1),e.dir,e.v.length,e.v.map(x).join(" ")].join(","))}
+  const n=T.reduce((q,t)=>q+t.tp.filter(e=>e[2]==="受信").length,0);log(`${R.name}: 波形の送受信記録を保存します（受信 ${n} バイト）．`);
+  save(`${demo?"DEMO_":""}波形_送受信記録_センサー${s.i+1}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}.csv`,L)}
 function peaks(sp,lo){const c=[];for(let k=2;k<sp.f.length-1;k++)if(sp.f[k]>=lo&&sp.amp[k]>=sp.amp[k-1]&&sp.amp[k]>sp.amp[k+1])c.push(k);
   c.sort((a,b)=>sp.amp[b]-sp.amp[a]);const o=[];for(const k of c){if(o.every(j=>Math.abs(j-k)>3))o.push(k);if(o.length===3)break}return o}
 function drawSpec(){const a=+$("axis").value,A="XYZ"[a];if(!wave){chart("ct",{msg:"「波形を取得」を押すと表示されます",ylabel:"g",noX:1});chart("cs",{msg:" ",ylabel:"g"});$("wTbl").innerHTML="";return}
